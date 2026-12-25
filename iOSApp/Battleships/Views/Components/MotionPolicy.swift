@@ -36,6 +36,9 @@ struct MotionPolicy: Equatable, Sendable {
     var collapsesSequences: Bool
     /// Clocks hold at a fixed, pretty phase (screenshots, and the still tier).
     var freezesClocks: Bool
+    /// A sheet has risen over this part of the screen (`motionCovered(_:)`): its looping decoration
+    /// holds still, so that under the glass only the glass moves. What is already playing plays out.
+    var isCovered = false
     /// The fastest any effect redraws: 60 in the full tier whatever the display (ProMotion never
     /// runs effects at 120), 30 otherwise, and never more than the screen can show.
     var maxFrameRate: Double
@@ -84,8 +87,8 @@ struct MotionPolicy: Equatable, Sendable {
     }
     /// Clocks show their end state and never tick: the still tier, or frozen clocks.
     var holdsStill: Bool { tier == .still || freezesClocks }
-    /// Looping decoration holds still (the still tier, or frozen clocks).
-    var loopsHoldStill: Bool { holdsStill }
+    /// Looping decoration holds still: the still tier, frozen clocks, or under a sheet.
+    var loopsHoldStill: Bool { holdsStill || isCovered }
     /// Bursts, shells, fireworks: the frame interval for one-shot effects.
     var effectsInterval: TimeInterval { 1 / max(1, maxFrameRate) }
     /// The water's frame interval, or nil when it should hold still.
@@ -243,6 +246,44 @@ extension View {
                 policy = policy.idled()
             }
         }
+    }
+
+    /// Marks a subtree covered by a sheet: its loops hold still until the sheet is let go (LOB-1).
+    /// Apply it to what the sheet covers, inside the view the sheet is attached to: a sheet reads
+    /// its environment from where it is attached, and must not find itself covered.
+    func motionCovered(_ isCovered: Bool) -> some View {
+        modifier(MotionCovered(isCovered: isCovered))
+    }
+}
+
+/// The loops stop once the sheet has risen over them, not as it starts to: stopped at once, the
+/// radar's beam and the fires would be seen to jump to their still frames as the sheet came up.
+/// They start again the moment the sheet is let go, while it still hides them.
+private struct MotionCovered: ViewModifier {
+    let isCovered: Bool
+    @State private var holds = false
+
+    /// How long a sheet takes to rise over what it covers.
+    private static let rise: TimeInterval = 0.5
+
+    func body(content: Content) -> some View {
+        // Read here, not in the closure, so that the body follows it.
+        let isHeld = holds
+        content
+            .transformEnvironment(\.motionPolicy) { policy in
+                if isHeld {
+                    policy.isCovered = true
+                }
+            }
+            .task(id: isCovered) {
+                guard isCovered else {
+                    holds = false
+                    return
+                }
+                try? await Task.sleep(for: .seconds(Self.rise))
+                guard !Task.isCancelled else { return }
+                holds = true
+            }
     }
 }
 

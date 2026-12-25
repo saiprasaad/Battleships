@@ -461,7 +461,7 @@ private struct ShipsLayer: View {
         let holdsStill = policy.holdsStill
         let isSailing = opening != nil && arrival == nil
         let isAnimating = (!sinkings.isEmpty || isSailing || isFinaleLive) && !holdsStill
-        let bobs = !isMiniature && board == .home && policy.sceneryInterval != nil && !holdsStill
+        let bobs = !isMiniature && board == .home && policy.sceneryInterval != nil && !policy.loopsHoldStill
         let interval = isAnimating ? policy.effectsInterval : max(policy.sceneryInterval ?? Self.swellInterval, Self.swellInterval)
         let paused = !isAnimating && !bobs
         TimelineView(.animation(minimumInterval: interval, paused: paused)) { timeline in

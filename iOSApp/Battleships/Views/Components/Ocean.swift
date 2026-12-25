@@ -193,7 +193,7 @@ private struct StarField: View {
     private static let count = 60
 
     var body: some View {
-        let twinkles = policy.allowsFlashes && !policy.holdsStill
+        let twinkles = policy.allowsFlashes && !policy.loopsHoldStill
         TimelineView(.animation(minimumInterval: Self.frameInterval, paused: !twinkles)) { timeline in
             let time = twinkles ? Motion.seconds(timeline.date) : 0
             let amplitude: Double = twinkles ? 1 : 0

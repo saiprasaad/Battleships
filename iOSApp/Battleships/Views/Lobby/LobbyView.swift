@@ -41,7 +41,7 @@ struct LobbyView: View {
     /// Set while the hero button's recoil is being seen before the sheet slides up.
     @State private var isHandingOff = false
 
-    /// Covered by a sheet: the list dims and its sea holds still.
+    /// Covered by a sheet: the list dims, and its sea and the hero's loops hold still.
     private var isCovered: Bool { newGame != nil || showsSignIn }
 
     var body: some View {
@@ -144,6 +144,8 @@ struct LobbyView: View {
                 .allowsHitTesting(false)
         }
         .animation(Motion.Curve.fade.policy(policy), value: isCovered)
+        // And nothing turns under it: the radar, the horizon and the button's halo hold too (LOB-1).
+        .motionCovered(isCovered)
     }
 
     private var navigatedList: some View {

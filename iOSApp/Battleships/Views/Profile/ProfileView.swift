@@ -164,6 +164,8 @@ struct ProfileView: View {
             .refreshable { await app.session.refreshAccount() }
             .task { notificationStatus = await PushPermission.status() }
             .task(id: app.session.ratingDelta) { await forgetShownRatingDelta() }
+            // Under the sign-in sheet the sea and the sonar hold still (LOB-1).
+            .motionCovered(showsSignIn)
             .sheet(isPresented: $showsSignIn) { AuthSheet() }
             .confirmationDialog("Sign out?", isPresented: $confirmsSignOut, titleVisibility: .visible) {
                 Button("Sign Out", role: .destructive) {

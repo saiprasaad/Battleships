@@ -110,6 +110,8 @@ struct BattleView: View {
                 .zIndex(2)
             }
         }
+        // Under a sheet the water, the fires and the sweeps hold as the sea does (LOB-1).
+        .motionCovered(isCovered)
         .environment(\.colorScheme, .dark)
         .animation(Motion.Curve.toast.policy(policy), value: banner?.id)
         .animation(Motion.Curve.fade.policy(policy), value: controller.showsOutcome)
@@ -552,7 +554,7 @@ struct BattleView: View {
         controller.mood == .danger || controller.telegraph != nil
     }
 
-    /// A sheet is over the battle: its sea holds still and its sequences land.
+    /// A sheet is over the battle: its sea and its loops hold still and its sequences land.
     private var isCovered: Bool {
         showsAcceptSheet || showsFleet
     }

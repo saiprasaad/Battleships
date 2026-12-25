@@ -72,6 +72,8 @@ struct LeaderboardView: View {
             .navigationTitle("Leaderboard")
             .refreshable { await load() }
             .task(id: app.session.account?.id) { await load() }
+            // Under the sign-in sheet the sea holds still (LOB-1).
+            .motionCovered(showsSignIn)
             .sheet(isPresented: $showsSignIn) { AuthSheet() }
             .playerModeration($moderation)
         }

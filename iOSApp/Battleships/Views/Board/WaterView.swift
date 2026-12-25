@@ -35,7 +35,7 @@ struct WaterView: View, Animatable {
 
     var body: some View {
         let interval = policy.waterInterval
-        let holdsStill = !isAnimated || interval == nil || policy.holdsStill
+        let holdsStill = !isAnimated || interval == nil || policy.loopsHoldStill
         let allowsRipples = isAnimated && policy.tier != .still
         let rect = geometry.gridRect
         let cell = geometry.cell

@@ -73,7 +73,8 @@ struct EffectsLayer: View {
             impacts: impacts.map(\.id), sinkings: sinkings.map(\.id), finale: finale?.start,
             burning: burning, fleet: opening == nil ? [] : fleet, surfacing: finale == nil ? [] : surfacingShips
         )
-        let smokes = !burning.isEmpty
+        // Smoke rises for as long as a ship burns: a loop, which holds still under a sheet.
+        let smokes = !burning.isEmpty && !policy.loopsHoldStill
         let isLive = isAwake || smokes
         let interval = isAwake ? policy.effectsInterval : (policy.sceneryInterval ?? policy.effectsInterval)
         let side = geometry.gutter + geometry.gridSide

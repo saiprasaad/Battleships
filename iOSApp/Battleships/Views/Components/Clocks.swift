@@ -200,7 +200,7 @@ struct LoopClock<Content: View>: View {
 
     var body: some View {
         let interval = loopInterval
-        let isRunning = isLive && interval != nil && !policy.holdsStill
+        let isRunning = isLive && interval != nil && !policy.loopsHoldStill
         TimelineView(.animation(minimumInterval: interval ?? Clocks.reducedFrameInterval, paused: !isRunning)) { timeline in
             content(isRunning ? Motion.seconds(timeline.date) : nil)
         }
