@@ -144,6 +144,13 @@ final class MainThreadWatchdog: @unchecked Sendable {
         lock.withLock { hangs }
     }
 
+    /// When the last stall of `length` or more came to its end, if there has been one.
+    func lastStallEnd(atLeast length: TimeInterval) -> Date? {
+        lock.withLock {
+            stalls.last { $0.length >= length }.map { $0.start.addingTimeInterval($0.length) }
+        }
+    }
+
     /// The stalls as one line for the timeline: each as its start relative to `origin` and its
     /// length, e.g. `+0.12s:0.43s`, or `none`.
     static func describe(_ stalls: [Stall], from origin: Date) -> String {

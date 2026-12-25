@@ -297,6 +297,9 @@ struct ScreenshotTests {
         if settle > 0, let controller {
             await controller.load()
         }
+        if settle > 0 {
+            try await Self.outlastHang(watchdog)
+        }
 
         let actionDate = Date()
         action()
@@ -338,6 +341,22 @@ struct ScreenshotTests {
 
     /// How many strips this process has played. Each strip's cards carry its number.
     private static var stripsPlayed = 0
+
+    /// Waits until the main thread has been back for `rest` seconds from its last long stall. The
+    /// simulator's first use of a symbol, a bar or a shader can hold a screen's first frames for
+    /// longer than the strip gives it to settle, and the action would then land on a screen that
+    /// had only just appeared: in one run the lobby's did, the moment a 1.66 s hang let go. The
+    /// short stalls a busy screen has all the time are not waited out.
+    private static func outlastHang(_ watchdog: MainThreadWatchdog, rest: TimeInterval = 0.5) async throws {
+        for _ in 0..<4 {
+            // Behind the watchdog's probes waiting in the main queue, so a stall only just over is known.
+            await Task.yield()
+            guard let end = watchdog.lastStallEnd(atLeast: 0.5) else { return }
+            let wait = rest - Date().timeIntervalSince(end)
+            guard wait > 0 else { return }
+            try await Task.sleep(for: .seconds(wait))
+        }
+    }
 
     /// Lays `window` out and hands what it shows to the display now rather than at the end of this
     /// turn of the run loop, so that the time noted next is the earliest the card can be on screen.
