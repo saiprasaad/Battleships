@@ -84,6 +84,8 @@ class Strip:
     number: int | None = None      # the number on its two cards
     timelines_before: int | None = None  # timelines ticking with only its title card up
     timelines_end: int | None = None     # and as the strip ended
+    clocks_before: str = ""              # where those were started ("Ocean:60,Scenery:217x2")
+    clocks_end: str = ""
     stalls: list[tuple[float, float]] = field(default_factory=list)  # (start relative to the action, length)
     notes: str = ""
 
@@ -112,6 +114,7 @@ def parse_timeline(text: str) -> tuple[list[Strip], list[str]]:
                 strip.end = _number(fields.get("end"))
                 strip.stalls = _stalls(fields.get("stalls", "none"))
                 strip.timelines_end = _count(fields.get("timelines"))
+                strip.clocks_end = _clocks(fields.get("clocks"))
                 if fields.get("state", "0") != "0":
                     strip.notes = f"app state {fields['state']} at the end"
             if "endcard" in fields:
@@ -123,6 +126,7 @@ def parse_timeline(text: str) -> tuple[list[Strip], list[str]]:
             strip.start = _number(fields.get("start"))
             strip.card = _number(fields.get("card"))
             strip.timelines_before = _count(fields.get("timelines"))
+            strip.clocks_before = _clocks(fields.get("clocks"))
             if strip.card is None and strip.start is not None:
                 # Timelines from before the card's own time was noted: it went up 0.7 s earlier.
                 strip.card = strip.start - 0.7
@@ -170,6 +174,13 @@ def _number(text: str | None) -> float | None:
 def _count(value: str | None) -> int | None:
     number = _number(value)
     return int(number) if number is not None else None
+
+
+def _clocks(value: str | None) -> str:
+    """ "Ocean:60,Scenery:217x2" as "Ocean:60, Scenery:217 x2"; nothing for none."""
+    if not value or value == "none":
+        return ""
+    return ", ".join(re.sub(r"x(\d+)$", r" x\1", clock) for clock in value.split(","))
 
 
 def _stalls(text: str) -> list[tuple[float, float]]:
@@ -612,9 +623,11 @@ def timelines_note(strip: Strip) -> str:
     performance overlay's count, which has a budget for each screen."""
     parts = []
     if strip.timelines_end is not None:
-        parts.append(f"{strip.timelines_end} timeline{'' if strip.timelines_end == 1 else 's'} ticking at the end")
+        which = f" ({strip.clocks_end})" if strip.clocks_end else ""
+        parts.append(f"{strip.timelines_end} timeline{'' if strip.timelines_end == 1 else 's'} ticking at the end{which}")
     if strip.timelines_before:
-        parts.append(f"{strip.timelines_before} ticking before it began")
+        which = f" ({strip.clocks_before})" if strip.clocks_before else ""
+        parts.append(f"{strip.timelines_before} ticking before it began{which}")
     return ", ".join(parts)
 
 
@@ -930,8 +943,14 @@ def main() -> int:
         print(f"filmstrip_sheets: {busy}")
     counted = [strip for strip in strips if strip.timelines_end is not None]
     if counted:
-        print("filmstrip_sheets: timelines ticking as each strip ended: " + ", ".join(f"{strip.name} {strip.timelines_end}" for strip in counted))
-    off_screen = [f"{strip.name} ({strip.timelines_before})" for strip in strips if strip.timelines_before]
+        print("filmstrip_sheets: timelines ticking as each strip ended:")
+        for strip in counted:
+            which = f": {strip.clocks_end}" if strip.clocks_end else ""
+            print(f"  {strip.name} {strip.timelines_end}{which}")
+    off_screen = [
+        f"{strip.name} ({strip.timelines_before}{': ' + strip.clocks_before if strip.clocks_before else ''})"
+        for strip in strips if strip.timelines_before
+    ]
     if off_screen:
         print(
             f"filmstrip_sheets: timelines were ticking before {len(off_screen)} of {len(strips)} strips began, so something "

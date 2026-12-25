@@ -14,14 +14,21 @@ import SwiftUI
 struct OneShotClock<Content: View>: View {
     let duration: TimeInterval
     let frameInterval: TimeInterval?
+    let file: String
+    let line: Int
     let content: (TimeInterval) -> Content
     @State private var start = Date()
     @State private var isDone = false
     @Environment(\.motionPolicy) private var policy
 
-    init(duration: TimeInterval, frameInterval: TimeInterval? = nil, @ViewBuilder content: @escaping (TimeInterval) -> Content) {
+    init(
+        duration: TimeInterval, frameInterval: TimeInterval? = nil, file: String = #fileID, line: Int = #line,
+        @ViewBuilder content: @escaping (TimeInterval) -> Content
+    ) {
         self.duration = duration
         self.frameInterval = frameInterval
+        self.file = file
+        self.line = line
         self.content = content
     }
 
@@ -33,7 +40,7 @@ struct OneShotClock<Content: View>: View {
             // At rest the end state, not wherever the paused timeline's last tick happened to fall.
             content(isLive ? min(duration, max(0, timeline.date.timeIntervalSince(start))) : duration)
         }
-        .motionBudgeted(isLive: isLive)
+        .motionBudgeted(isLive: isLive, file: file, line: line)
         .task {
             try? await Task.sleep(for: .seconds(max(0, duration)))
             isDone = true
@@ -47,12 +54,19 @@ struct OneShotClock<Content: View>: View {
 struct EffectTimeline<Content: View>: View {
     let clock: FXClock
     let frameInterval: TimeInterval?
+    let file: String
+    let line: Int
     let content: (TimeInterval) -> Content
     @Environment(\.motionPolicy) private var policy
 
-    init(clock: FXClock, frameInterval: TimeInterval? = nil, @ViewBuilder content: @escaping (TimeInterval) -> Content) {
+    init(
+        clock: FXClock, frameInterval: TimeInterval? = nil, file: String = #fileID, line: Int = #line,
+        @ViewBuilder content: @escaping (TimeInterval) -> Content
+    ) {
         self.clock = clock
         self.frameInterval = frameInterval
+        self.file = file
+        self.line = line
         self.content = content
     }
 
@@ -62,7 +76,7 @@ struct EffectTimeline<Content: View>: View {
         TimelineView(.animation(minimumInterval: interval, paused: !isLive)) { timeline in
             content(clock.time(at: timeline.date))
         }
-        .motionBudgeted(isLive: isLive)
+        .motionBudgeted(isLive: isLive, file: file, line: line)
     }
 }
 
@@ -76,6 +90,8 @@ struct OneShot<Trigger: Equatable, Content: View>: View {
     let duration: TimeInterval
     let curve: @Sendable (Double) -> Double
     let playsOnAppear: Bool
+    let file: String
+    let line: Int
     let content: (Double) -> Content
     @State private var start: Date?
     @State private var isDone = true
@@ -86,12 +102,16 @@ struct OneShot<Trigger: Equatable, Content: View>: View {
         duration: TimeInterval,
         curve: @escaping @Sendable (Double) -> Double = Motion.easeOut,
         playsOnAppear: Bool = false,
+        file: String = #fileID,
+        line: Int = #line,
         @ViewBuilder content: @escaping (Double) -> Content
     ) {
         self.trigger = trigger
         self.duration = duration
         self.curve = curve
         self.playsOnAppear = playsOnAppear
+        self.file = file
+        self.line = line
         self.content = content
     }
 
@@ -100,7 +120,7 @@ struct OneShot<Trigger: Equatable, Content: View>: View {
         TimelineView(.animation(minimumInterval: policy.effectsInterval, paused: !isLive)) { timeline in
             content(curve(progress(at: timeline.date)))
         }
-        .motionBudgeted(isLive: isLive)
+        .motionBudgeted(isLive: isLive, file: file, line: line)
         .onAppear {
             if playsOnAppear {
                 play()
@@ -162,12 +182,19 @@ struct LoopClock<Content: View>: View {
 
     let loop: Loop
     let isLive: Bool
+    let file: String
+    let line: Int
     let content: (Double?) -> Content
     @Environment(\.motionPolicy) private var policy
 
-    init(loop: Loop, isLive: Bool = true, @ViewBuilder content: @escaping (Double?) -> Content) {
+    init(
+        loop: Loop, isLive: Bool = true, file: String = #fileID, line: Int = #line,
+        @ViewBuilder content: @escaping (Double?) -> Content
+    ) {
         self.loop = loop
         self.isLive = isLive
+        self.file = file
+        self.line = line
         self.content = content
     }
 
@@ -177,7 +204,7 @@ struct LoopClock<Content: View>: View {
         TimelineView(.animation(minimumInterval: interval ?? Clocks.reducedFrameInterval, paused: !isRunning)) { timeline in
             content(isRunning ? Motion.seconds(timeline.date) : nil)
         }
-        .motionBudgeted(isLive: isRunning)
+        .motionBudgeted(isLive: isRunning, file: file, line: line)
     }
 
     /// The policy's interval for this loop, or nil when it holds still.

@@ -18,6 +18,8 @@ struct CuePlayer<Trigger: Equatable, Content: View>: View {
     let isSkipped: Bool
     let onCue: (@MainActor (String) -> Void)?
     let onFinished: (@MainActor () -> Void)?
+    let file: String
+    let line: Int
     let content: (CueSheet.Frame) -> Content
 
     @Environment(\.motionPolicy) private var policy
@@ -33,6 +35,8 @@ struct CuePlayer<Trigger: Equatable, Content: View>: View {
         isSkipped: Bool = false,
         onCue: (@MainActor (String) -> Void)? = nil,
         onFinished: (@MainActor () -> Void)? = nil,
+        file: String = #fileID,
+        line: Int = #line,
         @ViewBuilder content: @escaping (CueSheet.Frame) -> Content
     ) {
         self.sheet = sheet
@@ -40,6 +44,8 @@ struct CuePlayer<Trigger: Equatable, Content: View>: View {
         self.isSkipped = isSkipped
         self.onCue = onCue
         self.onFinished = onFinished
+        self.file = file
+        self.line = line
         self.content = content
     }
 
@@ -51,7 +57,7 @@ struct CuePlayer<Trigger: Equatable, Content: View>: View {
             content(sheet.frame(at: elapsed, collapsed: policy.collapsesSequences))
                 .onChange(of: elapsed, initial: true) { advance(to: elapsed) }
         }
-        .motionBudgeted(isLive: isLive)
+        .motionBudgeted(isLive: isLive, file: file, line: line)
         .onAppear { begin(landsAtOnce: landsAtOnce) }
         .onChange(of: trigger) { begin(landsAtOnce: landsAtOnce) }
         .onChange(of: isSkipped) {

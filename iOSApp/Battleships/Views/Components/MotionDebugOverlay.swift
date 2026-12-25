@@ -1,37 +1,63 @@
 import QuartzCore
 import SwiftUI
 
-/// Counts the timelines ticking right now. `LoopClock`, `OneShot`, `CuePlayer` (and the boards'
-/// effects layer) register while their timeline is live and unregister when it pauses or leaves
-/// the screen, through `motionBudgeted(isLive:)`. The debug overlay shows the count against the
-/// per-screen budgets.
+/// Counts the timelines ticking right now, and where each was started. `LoopClock`, `OneShot`,
+/// `CuePlayer` (and the boards' effects layer) register while their timeline is live and unregister
+/// when it pauses or leaves the screen, through `motionBudgeted(isLive:)`. The debug overlay shows
+/// the count against the per-screen budgets; the filmstrip tests write the count and what it is
+/// made of into their timeline.
 @MainActor
 @Observable
 final class MotionBudget {
     static let shared = MotionBudget()
 
     private(set) var liveTimelines = 0
+    /// How many of them each place in the code has ticking, by file and line. No view reads it.
+    @ObservationIgnored private var sources: [String: Int] = [:]
 
-    func register() {
+    func register(_ source: String) {
         liveTimelines += 1
+        sources[source, default: 0] += 1
     }
 
-    func unregister() {
+    func unregister(_ source: String) {
         liveTimelines = max(0, liveTimelines - 1)
+        let left = (sources[source] ?? 0) - 1
+        sources[source] = left > 0 ? left : nil
+    }
+
+    /// What the count is made of, for a log: "Ocean:60,Scenery:217x2,WaterView:67", or "none".
+    var breakdown: String {
+        guard !sources.isEmpty else { return "none" }
+        return sources.keys.sorted().map { source in
+            let count = sources[source] ?? 0
+            return count > 1 ? "\(source)x\(count)" : source
+        }.joined(separator: ",")
+    }
+
+    /// "Clocks:36" for a timeline started on line 36 of Clocks.swift.
+    nonisolated static func source(file: String, line: Int) -> String {
+        let name = file.split(separator: "/").last.map(String.init) ?? file
+        return "\(name.hasSuffix(".swift") ? String(name.dropLast(6)) : name):\(line)"
     }
 }
 
 extension View {
-    /// Counts this view's timeline in `MotionBudget.shared` while it is on screen and `isLive`.
-    func motionBudgeted(isLive: Bool) -> some View {
-        modifier(MotionBudgeted(isLive: isLive))
+    /// Counts this view's timeline in `MotionBudget.shared` while it is on screen and `isLive`,
+    /// under the place that started it: the caller's file and line, unless the caller is a clock
+    /// others build on, which passes on its own caller's.
+    func motionBudgeted(isLive: Bool, file: String = #fileID, line: Int = #line) -> some View {
+        modifier(MotionBudgeted(isLive: isLive, file: file, line: line))
     }
 }
 
 private struct MotionBudgeted: ViewModifier {
     let isLive: Bool
+    let file: String
+    let line: Int
     @State private var isVisible = false
-    @State private var isRegistered = false
+    /// What this timeline is counted under while it is counted.
+    @State private var registered: String?
 
     func body(content: Content) -> some View {
         content
@@ -48,12 +74,13 @@ private struct MotionBudgeted: ViewModifier {
 
     private func sync() {
         let wanted = isVisible && isLive
-        guard wanted != isRegistered else { return }
-        isRegistered = wanted
-        if wanted {
-            MotionBudget.shared.register()
-        } else {
-            MotionBudget.shared.unregister()
+        if wanted, registered == nil {
+            let source = MotionBudget.source(file: file, line: line)
+            registered = source
+            MotionBudget.shared.register(source)
+        } else if !wanted, let source = registered {
+            registered = nil
+            MotionBudget.shared.unregister(source)
         }
     }
 }
