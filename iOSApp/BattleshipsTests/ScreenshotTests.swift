@@ -411,8 +411,8 @@ struct Showcase {
     let onlineBattle: UUID
 
     /// - Parameter urlSession: what the app talks to the server with. With the default there's no
-    ///   server, so screens show what they've cached.
-    init(urlSession: URLSession = .shared) throws {
+    ///   server (`NoServer`), so screens show what they've cached.
+    init(urlSession: URLSession = NoServer.session()) throws {
         let defaults = UserDefaults(suiteName: "Showcase-\(UUID().uuidString)")!
         let account = Account(
             id: Self.playerID,
@@ -599,6 +599,34 @@ final class ShowcaseServer: URLProtocol {
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
         client?.urlProtocol(self, didLoad: body)
         client?.urlProtocolDidFinishLoading(self)
+    }
+
+    override func stopLoading() {}
+}
+
+/// No server at all: every request fails at once, as it does with nothing listening, and none
+/// leaves the process. The showcase's default. With the shared session its screens asked the
+/// server the build points at (`localhost:8080`, unless it sets `BattleshipsAPIBaseURL`) for their
+/// games and blocked players: whatever was running there answered, and on CI each refused
+/// connection had the frameworks write a dozen lines to the log, which is all a strip's log digest
+/// then had room for.
+final class NoServer: URLProtocol {
+    static func session() -> URLSession {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [NoServer.self]
+        return URLSession(configuration: configuration)
+    }
+
+    override class func canInit(with request: URLRequest) -> Bool {
+        true
+    }
+
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest {
+        request
+    }
+
+    override func startLoading() {
+        client?.urlProtocol(self, didFailWithError: URLError(.cannotConnectToHost))
     }
 
     override func stopLoading() {}
