@@ -117,9 +117,9 @@ extension View {
     }
 
     /// A single pulse to `scale` and back whenever `trigger` changes, for a chip or a counter that
-    /// just changed. Nothing moves below the full tier.
-    func pulse(on trigger: some Equatable, scale: CGFloat = 1.15) -> some View {
-        modifier(Pulse(trigger: trigger, scale: scale))
+    /// just changed, growing out of `anchor`. Nothing moves below the full tier.
+    func pulse(on trigger: some Equatable, scale: CGFloat = 1.15, anchor: UnitPoint = .center) -> some View {
+        modifier(Pulse(trigger: trigger, scale: scale, anchor: anchor))
     }
 }
 
@@ -173,12 +173,13 @@ private struct Recoil<Trigger: Equatable>: ViewModifier {
 private struct Pulse<Trigger: Equatable>: ViewModifier {
     let trigger: Trigger
     let scale: CGFloat
+    let anchor: UnitPoint
     @Environment(\.motionPolicy) private var policy
 
     func body(content: Content) -> some View {
         let peak = policy.tier == .full ? scale : 1
         KeyframeAnimator(initialValue: CGFloat(1), trigger: trigger) { value in
-            content.scaleEffect(value)
+            content.scaleEffect(value, anchor: anchor)
         } keyframes: { _ in
             KeyframeTrack {
                 CubicKeyframe(peak, duration: PulseBeat.rise)

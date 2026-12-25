@@ -14,11 +14,12 @@ enum KineticStyle {
 
 /// A headline whose letters move. Splits the text by grapheme cluster, animates each from
 /// `progress` (0…1 for the whole word) staggered by `Timing.Stagger.letter`, and is one
-/// accessibility element with the whole string. Falls back to a single `Text` that only fades
-/// when: the text size is an accessibility size, the available width is under 300 pt, the layout
-/// is right-to-left, the string has a scalar outside Latin, Greek, Cyrillic, digits and
-/// punctuation (combining marks and complex scripts must not be split), or sequences collapse.
-/// Any glow is one animated shadow on the whole word, never one per letter.
+/// accessibility element with the whole string. Falls back to a single `Text` that fades in,
+/// lights up or changes colour as one word when: the text size is an accessibility size, the
+/// available width is under 300 pt, the layout is right-to-left, the string has a scalar outside
+/// Latin, Greek, Cyrillic, digits and punctuation (combining marks and complex scripts must not be
+/// split), or sequences collapse. Any glow is one animated shadow on the whole word, never one
+/// per letter.
 struct KineticHeadline: View {
     let text: String
     var size: CGFloat = 34
@@ -33,6 +34,8 @@ struct KineticHeadline: View {
     var sweep: Double? = nil
     /// A halo in this colour, one shadow on the whole word, swelling as the word lands.
     var glow: Color? = nil
+    /// Where the word sits in the width it takes: centred for a title, leading beside the HUD's dot.
+    var alignment: HorizontalAlignment = .center
 
     @Environment(\.motionPolicy) private var policy
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
@@ -49,7 +52,7 @@ struct KineticHeadline: View {
             if let letters = Self.letters(of: text), usesLetters {
                 ViewThatFits(in: .horizontal) {
                     lettersRow(letters)
-                        .frame(minWidth: Self.minimumWidth)
+                        .frame(minWidth: Self.minimumWidth, alignment: Alignment(horizontal: alignment, vertical: .center))
                     fallback
                 }
             } else {
@@ -64,16 +67,37 @@ struct KineticHeadline: View {
         !dynamicTypeSize.isAccessibilitySize && layoutDirection == .leftToRight && !policy.collapsesSequences
     }
 
-    /// The single-`Text` version: a fade.
+    /// The single-`Text` version: the whole word does at once what its letters would do in turn,
+    /// without the travel. A word that arrives fades in; one that is already there stays there,
+    /// dim until it lights or in its old colour until the new one has come up over it.
     private var fallback: some View {
-        Text(text)
+        let eased = Motion.easeOut(progress)
+        let word = Text(text)
             .displayFont(size, weight: weight)
-            .foregroundStyle(tint)
             .lineLimit(2)
             .minimumScaleFactor(0.6)
-            .multilineTextAlignment(.center)
-            .opacity(Motion.easeOut(progress))
-            .shadow(color: glowColor, radius: glowRadius)
+            .multilineTextAlignment(alignment == .leading ? .leading : .center)
+        return Group {
+            switch style {
+            case .slam, .drop:
+                word
+                    .foregroundStyle(tint)
+                    .opacity(eased)
+            case .lightUp:
+                word
+                    .foregroundStyle(tint)
+                    .opacity(0.22 + 0.78 * eased)
+            case .wipe:
+                word
+                    .foregroundStyle(previousTint ?? tint)
+                    .overlay {
+                        word
+                            .foregroundStyle(tint)
+                            .opacity(eased)
+                    }
+            }
+        }
+        .shadow(color: glowColor, radius: glowRadius)
     }
 
     private func lettersRow(_ letters: [String]) -> some View {

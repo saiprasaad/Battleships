@@ -339,11 +339,13 @@ private struct HUDHeadline: View {
                 tint: AnyShapeStyle(look.tint),
                 previousTint: AnyShapeStyle(run.previousTint),
                 progress: cues.isHeadlineDark ? 0 : progress,
-                glow: look.tint
+                glow: look.tint,
+                alignment: .leading
             )
         }
         .modifier(Breath(trigger: cues.idleCueCount, tint: look.tint))
-        .pulse(on: pops, scale: 1.08)
+        // Out of the leading edge: the word stays put beside its dot, however wide its frame.
+        .pulse(on: pops, scale: 1.08, anchor: .leading)
         .onChange(of: HeadlineLook(text: text, mood: mood, tint: tint), initial: true) { _, target in
             follow(target)
         }
