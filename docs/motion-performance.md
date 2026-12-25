@@ -111,12 +111,15 @@ which would stall the very motion being recorded. Instead `filmstrips/timeline.t
 end, and every stall of the main thread a watchdog saw while it played, relative to the action:
 
 ```
-battle-hit 2.6s start=1793291061.53 state=0 scenes=1
+battle-hit 2.6s card=1793291060.82 start=1793291061.53 state=0 scenes=1
   battle-hit action=1793291063.78 end=1793291066.39 state=0 stalls=+0.02s:0.14s
 ```
 
-`build/recording-start.txt` in the video artifact says when the recording began, so a strip's
-frames can be lined up with its timeline to within a frame. A stall over 100 ms while a shot
+The video's clock runs with the wall clock, but it does not start where
+`build/recording-start.txt` says: that file is written three seconds after the recorder is
+launched, and the recorder writes its first frame only when the simulator's screen next changes,
+which has been most of a minute later. So the file is a lower bound, and the title cards are what
+line a strip's frames up with its timeline (to within a frame). A stall over 100 ms while a shot
 lands is worth a look; a stall during a strip's first frames is the screen being built. One still of
 each strip's final frame is saved as `filmstrips/<strip>/final.jpg`. The acceptance criteria for
 each sequence are in the design spec.
@@ -134,10 +137,13 @@ uploads the result as the `review-sheets` artifact.
 - `screens/` and `screens.jpg`: the screenshots at half size, and all of them on one sheet.
 - `timeline.txt`: the timeline as the tests wrote it.
 
-The script finds each strip by its magenta title card and lines it up on that card, so a late or
-dropped frame elsewhere in the recording doesn't shift it; a strip whose card the recorder missed
-is lined up on the others and says so in its caption. The step's output in the job log lists every
-strip with its stalls, which is the quickest place to look after a run.
+The script finds the title cards in the video and takes the start time that puts the most of them
+on the timeline's (it looks for them from where they would be had the recorder started up to two
+and a half minutes late, and through the whole video if they are not there). Each strip is then
+lined up on its own card, so a late or dropped frame elsewhere in the recording doesn't shift it; a
+strip whose card the recorder missed is lined up on the others and says so in its caption. The
+step's output in the job log says when the video began and lists every strip with its stalls, which
+is the quickest place to look after a run.
 
 To cut a recording yourself, download `motion-video` and `screenshots`, then:
 

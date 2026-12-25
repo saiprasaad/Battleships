@@ -48,9 +48,14 @@ except ImportError:  # the two log modes work without Pillow
 
 # The rate the video is sampled at. Every strip is cut from these frames.
 RATE = 30
-# How far the first title card may be from where `recording-start.txt` puts it, in seconds: the
-# recorder is launched, three seconds pass, and only then is the (whole-second) time written down.
-START_SLACK = 8.0
+# `recording-start.txt` only bounds where the video begins. The recorder is launched, three seconds
+# pass and the (whole-second) time is written down, so the video cannot begin more than a few
+# seconds before that time. But the recorder writes its first frame only when the simulator's
+# screen next changes, which CI has shown to be most of a minute later. So the video is searched
+# for title cards from where they would be had it begun `LATE_START` seconds late, and from its
+# very beginning if they are not found there.
+EARLY_START = 5.0
+LATE_START = 150.0
 
 
 @dataclass
@@ -188,35 +193,41 @@ def card_onsets(folder: Path, count: int) -> list[int]:
     return onsets
 
 
-def align(strips: list[Strip], onsets: list[float], expected: float | None) -> tuple[float | None, dict[str, float]]:
+def align(strips: list[Strip], onsets: list[float], earliest: float | None) -> tuple[float | None, dict[str, float], int]:
     """Lines the video up with the timeline.
 
     `onsets` are video times (seconds) at which a title card appears; every strip knows the Unix
-    time its card went up. Returns the video's Unix time at 0 s (the offset most cards agree on,
-    near `expected` when that is known) and, for each strip whose own card was found, its own offset.
+    time its card went up. The video's clock runs with the wall clock, so one offset (the Unix time
+    of the video's first frame, no earlier than `earliest` when that is known) puts every card on
+    its onset: the offset the most cards agree on wins. Returns it, each found card's own offset,
+    and how many cards agreed. Fewer than three agreeing (or than all of them, when there are fewer
+    cards) is no alignment at all.
     """
     cards = [(strip.name, strip.card) for strip in strips if strip.card is not None]
     if not cards or not onsets:
-        return None, {}
+        return None, {}, 0
     best: tuple[int, float] | None = None
     for _, card in cards:
         for onset in onsets:
             offset = card - onset
-            if expected is not None and abs(offset - expected) > START_SLACK:
+            if earliest is not None and offset < earliest:
                 continue
-            inliers = [c - o for _, c in cards for o in onsets if abs((c - o) - offset) < 0.25]
-            votes = len(inliers)
-            if best is None or votes > best[0]:
-                best = (votes, sorted(inliers)[len(inliers) // 2])
-    if best is None:
-        return None, {}
+            agreeing = []
+            for _, other in cards:
+                nearest = min(onsets, key=lambda candidate: abs((other - candidate) - offset))
+                if abs((other - nearest) - offset) < 0.25:
+                    agreeing.append(other - nearest)
+            if best is None or len(agreeing) > best[0]:
+                best = (len(agreeing), sorted(agreeing)[len(agreeing) // 2])
+    if best is None or best[0] < min(3, len(cards)):
+        return None, {}, best[0] if best else 0
     shared = best[1]
     own: dict[str, float] = {}
     for name, card in cards:
         nearest = min(onsets, key=lambda onset: abs((card - onset) - shared))
         if abs((card - nearest) - shared) < 0.4:
             own[name] = card - nearest
-    return shared, own
+    return shared, own, best[0]
 
 
 # --- The sheets --------------------------------------------------------------------------------
@@ -304,11 +315,11 @@ def cut_strips(args: argparse.Namespace, strips: list[Strip], output: Path) -> i
         recording_start = _number(Path(args.recording_start).read_text().strip())
     first_card = min(strip.card for strip in complete if strip.card is not None)
     last_end = max(strip.end for strip in complete if strip.end is not None)
-    # Where the strips begin in the video, give or take the slack; the whole video when unknown.
-    # The recorder had been running for up to three seconds when its start time was written down.
-    expected = recording_start - 1.5 if recording_start is not None else None
-    begin = max(0.0, first_card - expected - START_SLACK - 2) if expected is not None else 0.0
-    length = (last_end - expected + START_SLACK + 2) - begin if expected is not None else None
+    # The video began no earlier than this, and the strips end no later in it than `last_end` does
+    # then. Where they begin depends on how late the recorder wrote its first frame.
+    earliest = recording_start - EARLY_START if recording_start is not None else None
+    begin = max(0.0, first_card - earliest - LATE_START) if earliest is not None else 0.0
+    length = (last_end - earliest + 2) - begin if earliest is not None else None
 
     width = args.frame_width
     height = max(2, round(width * size[1] / size[0] / 2) * 2)
@@ -316,22 +327,37 @@ def cut_strips(args: argparse.Namespace, strips: list[Strip], output: Path) -> i
     with tempfile.TemporaryDirectory(prefix="filmstrips-") as scratch:
         folder = Path(scratch)
         count = extract_frames(ffmpeg, video, begin, length, width, height, folder)
+        onsets = [begin + index / RATE for index in card_onsets(folder, count)]
+        shared, own, agreeing = align(complete, onsets, earliest)
+        if shared is None and begin > 0:
+            # The recorder started later still: look from the video's first frame.
+            print(
+                f"filmstrip_sheets: {len(onsets)} title cards from {begin:.1f}s on, {agreeing} in step with the timeline; "
+                "looking from the start of the video"
+            )
+            for stale in folder.glob("*.jpg"):
+                stale.unlink()
+            length = length + begin if length is not None else None
+            begin = 0.0
+            count = extract_frames(ffmpeg, video, begin, length, width, height, folder)
+            onsets = [index / RATE for index in card_onsets(folder, count)]
+            shared, own, agreeing = align(complete, onsets, earliest)
         if count == 0:
             print("filmstrip_sheets: ffmpeg wrote no frames; no strips cut", file=sys.stderr)
             return 0
-        onsets = [begin + index / RATE for index in card_onsets(folder, count)]
-        shared, own = align(complete, onsets, expected)
         if shared is None:
             print(
-                f"filmstrip_sheets: found {len(onsets)} title cards but none lines up with the timeline; no strips cut",
+                f"filmstrip_sheets: found {len(onsets)} title cards, {agreeing} in step with the timeline's "
+                f"{len(complete)}: that is no alignment; no strips cut",
                 file=sys.stderr,
             )
             return 0
         print(
             f"filmstrip_sheets: {video.name} {size[0]}x{size[1]}, {count} frames from {begin:.1f}s, "
-            f"{len(onsets)} title cards, video began at {shared:.2f} "
+            f"{len(onsets)} title cards of which {agreeing} are in step with the timeline's {len(complete)}, "
+            f"video began at {shared:.2f} "
             f"({'recording-start ' + format(shared - recording_start, '+.2f') + 's' if recording_start is not None else 'no recording-start'}), "
-            f"through {last_end - shared:.1f}s"
+            f"strips from {first_card - shared:.1f}s through {last_end - shared:.1f}s"
         )
 
         def frame_at(unix: float, offset: float) -> Image.Image | None:
