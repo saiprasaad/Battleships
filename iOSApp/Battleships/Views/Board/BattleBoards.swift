@@ -48,7 +48,6 @@ struct TargetBoard: View {
         // hasn't landed is still unknown.
         let shots = perspective.myShots.filter { !hidden.contains($0.target) }
         let known = perspective.knownEnemyShips.filter { ship in !ship.cells.contains { hidden.contains($0) } }
-        let sunk = known.filter { perspective.isEnemyShipSunk($0) }
         let afloat = known.filter { !perspective.isEnemyShipSunk($0) }
         let damage: [ShipPlacement: ShipDamage] = known.reduce(into: [:]) { damage, ship in
             damage[ship] = ShipDamage.of(ship, isSunk: perspective.isEnemyShipSunk(ship)) { displayedMark(at: $0, hidden: hidden) }

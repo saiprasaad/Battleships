@@ -342,23 +342,6 @@ struct SettingsAndLayoutTests {
     }
 
     @MainActor
-    @Test func remembersHowManyMovesWereSeen() throws {
-        let defaults = try #require(UserDefaults(suiteName: "MovesTest-\(UUID().uuidString)"))
-        let settings = AppSettings(defaults: defaults)
-        let game = UUID()
-        #expect(settings.seenMoveCount(of: game) == nil)
-        settings.markMovesSeen(of: game, count: 7)
-        #expect(settings.seenMoveCount(of: game) == 7)
-        settings.markMovesSeen(of: game, count: 9)
-        #expect(AppSettings(defaults: defaults).seenMoveCount(of: game) == 9)
-        for _ in 0..<(AppSettings.seenMoveCountsKept + 20) {
-            settings.markMovesSeen(of: UUID(), count: 1)
-        }
-        let kept = (defaults.dictionary(forKey: "seenMoveCounts") as? [String: Int])?.count ?? 0
-        #expect(kept == AppSettings.seenMoveCountsKept, "the list is bounded")
-    }
-
-    @MainActor
     @Test func keepsTheBestRatingAndTheSoloStreak() throws {
         let defaults = try #require(UserDefaults(suiteName: "RatingTest-\(UUID().uuidString)"))
         let settings = AppSettings(defaults: defaults)

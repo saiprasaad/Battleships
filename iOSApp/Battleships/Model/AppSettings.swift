@@ -38,13 +38,10 @@ final class AppSettings {
         static let seenChallengeIntros = "seenChallengeIntros"
         static let bestRating = "bestRating"
         static let soloWinStreak = "soloWinStreak"
-        static let seenMoveCounts = "seenMoveCounts"
     }
 
     /// How many finished games are remembered as having had their result shown.
     static let seenOutcomesKept = 300
-    /// How many games' move counts are remembered, for the while-you-were-away replay.
-    static let seenMoveCountsKept = 200
 
     @ObservationIgnored private let defaults: UserDefaults
 
@@ -166,27 +163,6 @@ final class AppSettings {
         guard rating > best else { return false }
         bestRating = rating
         return true
-    }
-
-    // MARK: Moves the player has seen
-
-    /// How many moves of this game the player had seen the last time the battle was on screen, so
-    /// opening it again can replay the opponent's shots since. `nil` for a game never shown.
-    func seenMoveCount(of gameID: UUID) -> Int? {
-        (defaults.dictionary(forKey: Keys.seenMoveCounts) as? [String: Int])?[gameID.uuidString]
-    }
-
-    func markMovesSeen(of gameID: UUID, count: Int) {
-        var counts = defaults.dictionary(forKey: Keys.seenMoveCounts) as? [String: Int] ?? [:]
-        counts[gameID.uuidString] = count
-        if counts.count > Self.seenMoveCountsKept {
-            // Forget the games seen longest ago. Insertion order isn't kept, so the order of keys is
-            // used for want of better: these are all finished games by now.
-            for key in counts.keys.sorted().prefix(counts.count - Self.seenMoveCountsKept) {
-                counts.removeValue(forKey: key)
-            }
-        }
-        defaults.set(counts, forKey: Keys.seenMoveCounts)
     }
 
     // MARK: Challenges whose introduction was shown

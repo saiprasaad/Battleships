@@ -1035,5 +1035,26 @@ struct BattleControllerTests {
         seen.mark(game, count: 7)
         #expect(SeenMoveCounts(defaults: defaults).count(of: game) == 7)
         #expect(seen.count(of: UUID()) == nil)
+
+        // The list is bounded: the games seen longest ago are forgotten first.
+        for _ in 0..<(SeenMoveCounts.gamesKept + 20) {
+            seen.mark(UUID(), count: 1)
+        }
+        #expect(defaults.stringArray(forKey: SeenMoveCounts.key)?.count == SeenMoveCounts.gamesKept)
+        #expect(seen.count(of: game) == nil)
+        seen.mark(game, count: 3)
+        #expect(seen.count(of: game) == 3)
+    }
+
+    @Test func seenMoveCountsStartOverFromAnOlderFormat() throws {
+        // An earlier build kept a dictionary under the same key.
+        let defaults = try #require(UserDefaults(suiteName: "SeenMoves-\(UUID().uuidString)"))
+        let game = UUID()
+        defaults.set([game.uuidString: 5], forKey: SeenMoveCounts.key)
+        let seen = SeenMoveCounts(defaults: defaults)
+        #expect(seen.count(of: game) == nil)
+        seen.mark(game, count: 6)
+        #expect(seen.count(of: game) == 6)
+        #expect(defaults.stringArray(forKey: SeenMoveCounts.key) == ["\(game.uuidString):6"])
     }
 }
