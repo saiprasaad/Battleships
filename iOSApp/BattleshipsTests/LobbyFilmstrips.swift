@@ -19,18 +19,21 @@ extension ScreenshotTests {
         // A game waiting on the opponent becomes the player's move: its row climbs into Your Move,
         // the section's count rolls and a sheen sweeps the row.
         let waiting = try #require(app.online.summaries.first { $0.isTheirTurn })
+        // The opponent's reply, a miss, on top of the game as the store holds it. The store takes
+        // only a later version of a game, and one with fewer moves than it has is an older one.
+        var reply = try #require(app.online.details[waiting.id])
+        let fleet = Set(reply.yourFleet.flatMap(\.cells))
+        let target = try #require(reply.summary.mode.rules.allCoordinates.first { !fleet.contains($0) })
+        reply.moves.append(Move(player: reply.summary.you.opponent, target: target, result: .miss))
+        reply.summary.turn = reply.summary.you
+        reply.summary.updatedAt = Date()
+        let replied = reply
         try await filmstrip("lobby-your-move", to: output, seconds: 2.4) {
-            var summary = waiting
-            summary.turn = summary.you
-            summary.updatedAt = Date()
-            let detail = GameDetail(
-                summary: summary,
-                yourFleet: summary.mode.rules.randomFleet(),
-                knownOpponentShips: [],
-                moves: []
-            )
-            return (AnyView(RootView().environment(app)), nil, { @MainActor in app.online.apply(detail) })
+            (AnyView(RootView().environment(app)), nil, { @MainActor in app.online.apply(replied) })
         }
+        // The strip is of nothing unless the store took the reply: one built with no moves at all
+        // was dropped as out of date, and the lobby held still for the whole strip.
+        #expect(app.online.summary(for: waiting.id)?.isYourTurn == true, "the store did not take the reply, so the strip shows no move arriving")
 
         // The New Battle sheet rises as glass over the lobby, which dims and holds its sea still.
         try await filmstrip("sheet-new-battle", to: output, seconds: 2.4) {
