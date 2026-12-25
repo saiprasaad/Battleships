@@ -298,7 +298,7 @@ struct ScreenshotTests {
             await controller.load()
         }
         if settle > 0 {
-            try await Self.outlastHang(watchdog)
+            try await Self.outlastHang(watchdog, rest: settle)
         }
 
         let actionDate = Date()
@@ -342,12 +342,14 @@ struct ScreenshotTests {
     /// How many strips this process has played. Each strip's cards carry its number.
     private static var stripsPlayed = 0
 
-    /// Waits until the main thread has been back for `rest` seconds from its last long stall. The
-    /// simulator's first use of a symbol, a bar or a shader can hold a screen's first frames for
-    /// longer than the strip gives it to settle, and the action would then land on a screen that
-    /// had only just appeared: in one run the lobby's did, the moment a 1.66 s hang let go. The
-    /// short stalls a busy screen has all the time are not waited out.
-    private static func outlastHang(_ watchdog: MainThreadWatchdog, rest: TimeInterval = 0.5) async throws {
+    /// Waits until the main thread has been back for `rest` seconds from its last long stall: the
+    /// screen's time to settle starts again. The simulator's first use of a symbol, a bar or a
+    /// shader can hold a screen's first frame for most of that time or far beyond it, and the
+    /// action would then land on a screen still arriving: in one run the lobby's did, the moment
+    /// an 18 s hang let go, and a battle's whose board had yet to appear a second after a 0.6 s
+    /// one. The short stalls a busy screen has all the time are not waited out, and a screen that
+    /// goes on hanging is given up on after three more rests.
+    private static func outlastHang(_ watchdog: MainThreadWatchdog, rest: TimeInterval) async throws {
         for _ in 0..<4 {
             // Behind the watchdog's probes waiting in the main queue, so a stall only just over is known.
             await Task.yield()

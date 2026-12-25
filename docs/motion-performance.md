@@ -149,8 +149,8 @@ video on time, they agree with the clock to a few hundredths of a second.
 
 A strip's action waits out a hang. The simulator's first use of a symbol, a bar or a shader can
 hold a screen's first frame for longer than the strip gives it to settle (18 seconds once, for
-the tab bar's symbols), and the action would land the moment the hang let go. It now comes half a
-second after the main thread is back.
+the tab bar's symbols), and the action would land the moment the hang let go, on a screen still
+arriving. After a stall of half a second or more, the screen's time to settle starts again.
 
 A stall over 100 ms while a shot lands is worth a look; a stall during a strip's first frames is
 the screen being built. One still of each strip's final frame is saved as
