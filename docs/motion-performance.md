@@ -133,19 +133,24 @@ tool prints the figure for each run.
 
 Every strip plays in one window that stays up from the first to the last. A window put up for
 each strip reached the display late: the card before it stayed on screen for up to a second and a
-half more, and six of twenty-seven title cards never showed at all, while everything swapped
-inside a window that was already up showed on time.
+half more, and six of twenty-seven title cards never showed at all. In one window every title
+card shows, most for their full time. A few still reach the recording up to a second late, after
+a heavy screen has been taken down; the sheet tool tells that from the recording losing time.
 
 The video cannot be trusted to keep time with the clock, so nothing in it is found by when it
-happened. Twice, when the recorder ran through the build as well, the recording left out more
-than a minute in one piece: strips three to thirteen of one run, and the app's launch with the
-first four strips of the next. Both times everything after the gap sat that much earlier in the
-video than what came before it, and the video ran on after the last strip for a minute or more
-longer than the job did. So each strip's two cards carry its number (`code=` above), drawn as a
-row of black and white cells that a script reads back (`FilmstripCode` in the tests), and a strip
-is placed by its own cards alone. Each card's time is taken once the card has been handed to the
-display. Where both of a strip's cards are in the video on time, they agree with the clock to a
-few hundredths of a second.
+happened. When the machine is at its busiest the recorder leaves a stretch out, frames and time
+both, and everything after it sits that much earlier in the video: more than a minute in one
+piece in each of two runs whose recorder ran through the build as well, and 28 seconds, with two
+whole strips in them, in a run that recorded only the tests. So each strip's two cards carry its
+number (`code=` above), drawn as a row of black and white cells that a script reads back
+(`FilmstripCode` in the tests), and a strip is placed by its own cards alone. Each card's time is
+taken once the card has been handed to the display. Where both of a strip's cards are in the
+video on time, they agree with the clock to a few hundredths of a second.
+
+A strip's action waits out a hang. The simulator's first use of a symbol, a bar or a shader can
+hold a screen's first frame for longer than the strip gives it to settle (18 seconds once, for
+the tab bar's symbols), and the action would land the moment the hang let go. It now comes half a
+second after the main thread is back.
 
 A stall over 100 ms while a shot lands is worth a look; a stall during a strip's first frames is
 the screen being built. One still of each strip's final frame is saved as
@@ -218,12 +223,17 @@ clock did, and the sheet's title says so in red when it does not:
   there. Part of the sheet is of something else.
 - `NOT IN THE RECORDING`: neither card is there. The sheet says so and shows no frames.
 
-A title card that is short in the video (it came up late, or the recording skipped inside it) and
-an end card that came up late are told from those and only mentioned. The step's output, in the
-job log, lists every strip with its stalls and how it was found, every place where the recording
-skipped between two strips, and every second or more the recorder went without writing a frame:
-the quickest place to look after a run. A timeline from before the cards were numbered is lined up
-the old way, by the start time that puts the most title cards on the timeline's.
+A card can also reach the recording late without the recording having lost any time. The end
+cards of the strips on either side then agree with each other, so the strip is lined up on the
+card they agree with, and the late one is only mentioned. A late title card makes a sheet `BEGIN
+LATE` only where the strip's first frames were still hidden behind what was up before, as can
+happen to a strip that shows a screen's entrance.
+
+The step's output, in the job log, lists every strip with its stalls and how it was found, every
+place where the recording skipped between two strips, and every second or more the recorder went
+without writing a frame: the quickest place to look after a run. A timeline from before the cards
+were numbered is lined up the old way, by the start time that puts the most title cards on the
+timeline's.
 
 To cut a recording yourself, download `motion-video` and `screenshots`, then:
 
