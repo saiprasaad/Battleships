@@ -60,11 +60,32 @@ full tier · nominal · 60 Hz screen
 - **dropped**: frames that took over one and a half times the display's interval. A few during a
   sinking or a finale are expected; a steady count while nothing is happening is a bug.
 - **timelines**: how many clocks are ticking right now (water, particles, cue sheets, loops).
-  At rest the budget is 3 to 5 on an iPhone battle screen (up to 7 while a shell lands), 3 in the
-  lobby, 2 on the game-over card and 1 on a sheet. More than that usually means something kept
-  animating off screen.
+  The table below has what each screen runs at rest. More than that, or a count that does not
+  come back down, usually means something kept animating off screen.
 - **tier · thermal · screen**: the policy's tier, the phone's thermal state (nominal, fair,
   serious, critical) and the display's refresh rate.
+
+### How many timelines each screen runs
+
+Counted on an iPhone in the full tier, with the screen at rest:
+
+| Screen | Timelines | Which |
+| --- | --- | --- |
+| Welcome, lobby | 5 | The sea, the horizon and its waves, the radar, the button's halo |
+| Deployment | 3 | The sea, the board's water, the ships' bob |
+| Battle, your turn | 2 | The sea and the board's water |
+| Battle, their turn | 4 | Those, the sonar sweep and the status dot's pulse |
+| Game over | 2 | The sea, and the rays or the rain |
+| Profile | 2 | The sea and the sonar ping |
+| Leaderboard, a challenge | 1 | The sea |
+| Under a sheet or the welcome screen | 0 | What is covered holds still until it is uncovered |
+
+A ship on fire adds two for as long as it burns, its flames and its smoke, and a third when
+ships burn on both boards. A shell in flight, a sinking, an opening or the game-over ceremony
+(its cue sheet, the fireworks, the ship going down) adds one to three while it plays: seven is
+usual as a ship sinks, and eight was counted in the second the game-over card came up over a
+finale. The filmstrips' timeline (below) names each clock by the file and line that started it,
+which is how these were counted.
 
 ### What to report
 
@@ -134,8 +155,12 @@ tool prints the figure for each run.
 Every strip plays in one window that stays up from the first to the last. A window put up for
 each strip reached the display late: the card before it stayed on screen for up to a second and a
 half more, and six of twenty-seven title cards never showed at all. In one window every title
-card shows, most for their full time. A few still reach the recording up to a second late, after
-a heavy screen has been taken down; the sheet tool tells that from the recording losing time.
+card shows, most for their full time: in the first run to keep time throughout, all 54 cards
+were within a tenth of a second of the clock. A card can still reach the recording up to a second
+late after a heavy screen has been taken down, which the sheet tool tells from the recording
+losing time. And a screen on which nothing moves can show late, because the recorder writes a
+frame only when the picture changes: one run's pickers appeared with their first animation,
+1.8 s after they were put up with the main thread free throughout, and the next run's at once.
 
 The video cannot be trusted to keep time with the clock, so nothing in it is found by when it
 happened. When the machine is at its busiest the recorder leaves a stretch out, frames and time
