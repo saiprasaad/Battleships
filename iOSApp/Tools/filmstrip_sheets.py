@@ -204,42 +204,24 @@ def video_size(ffmpeg: str, video: Path) -> tuple[int, int] | None:
     return None
 
 
-def extract_frames(ffmpeg: str, video: Path, width: int, height: int, folder: Path) -> int:
+def extract_frames(ffmpeg: str, video: Path, width: int, height: int, folder: Path) -> tuple[int, list[float]]:
     """Writes the whole video as `RATE` JPEGs a second, `width` by `height`, the first of them what
-    the video shows at its time zero; returns how many."""
+    the video shows at its time zero. Returns how many, and when each frame the recorder wrote goes
+    up (seconds into the video, in order): the JPEGs are those frames, held or passed over to make
+    `RATE` a second, so the times say which cells of a sheet show nothing new. They are the
+    decoder's own, from the pass that writes the JPEGs. The file's index gives other times: by it,
+    one recording had no frame for fourteen seconds in which its pictures show a strip play from
+    its title card to its end card."""
     command = [
-        ffmpeg, "-hide_banner", "-loglevel", "error", "-nostdin", "-i", str(video),
-        "-vf", f"fps={RATE}:start_time=0,scale={width}:{height}:flags=area",
+        ffmpeg, "-hide_banner", "-loglevel", "info", "-nostats", "-nostdin", "-i", str(video),
+        "-vf", f"showinfo=checksum=0,fps={RATE}:start_time=0,scale={width}:{height}:flags=area",
         "-q:v", "3", str(folder / "%06d.jpg"),
     ]
-    result = subprocess.run(command, capture_output=True, text=True)
+    result = subprocess.run(command, capture_output=True, text=True, errors="replace")
     if result.returncode != 0:
-        print(f"filmstrip_sheets: ffmpeg failed: {result.stderr.strip()[:400]}", file=sys.stderr)
-    return len(list(folder.glob("*.jpg")))
-
-
-def frame_times(ffmpeg: str, video: Path) -> list[float]:
-    """When each frame the recorder wrote goes up (seconds into the video), in order. Read from the
-    file's own index, nothing decoded: the frames cut for the sheets are these, held or passed over
-    to make `RATE` a second, so this is what says which cells of a sheet show nothing new."""
-    command = [
-        ffmpeg, "-hide_banner", "-loglevel", "error", "-nostdin", "-i", str(video),
-        "-map", "0:v:0", "-c", "copy", "-f", "framecrc", "-",
-    ]
-    result = subprocess.run(command, capture_output=True, text=True)
-    base: float | None = None
-    times: list[float] = []
-    for line in result.stdout.splitlines():
-        if line.startswith("#tb 0:"):
-            match = re.search(r"(\d+)/(\d+)", line)
-            if match and int(match.group(2)):
-                base = int(match.group(1)) / int(match.group(2))
-        elif line and not line.startswith("#") and base is not None:
-            # "stream, dts, pts, duration, size, checksum"
-            columns = [column.strip() for column in line.split(",")]
-            if len(columns) > 2 and re.fullmatch(r"-?\d+", columns[2]):
-                times.append(int(columns[2]) * base)
-    return sorted(times)
+        print(f"filmstrip_sheets: ffmpeg failed: {result.stderr.strip()[-400:]}", file=sys.stderr)
+    times = [float(match) for match in re.findall(r"Parsed_showinfo\S* @ \S+\] n: *\d+ .*?pts_time: *(-?[\d.]+)", result.stderr)]
+    return len(list(folder.glob("*.jpg"))), sorted(time for time in times if time >= 0)
 
 
 def _is_card(image: Image.Image, is_colour) -> bool:
@@ -368,7 +350,7 @@ class Placement:
 def place_by_number(strips: list[Strip], cards: list[Card], recorded: list[float]) -> dict[str, Placement]:
     """Places each strip by the cards that carry its number: the title card says where it begins,
     and the end card whether the video holds as much time between the two as the clock did.
-    `recorded` is when the recorder wrote each of its frames (`frame_times`)."""
+    `recorded` is when the recorder wrote each of its frames (`extract_frames`)."""
     titles: dict[int, Card] = {}
     ends: dict[int, Card] = {}
     for card in cards:
@@ -705,7 +687,7 @@ def cut_strips(args: argparse.Namespace, strips: list[Strip], output: Path) -> i
     written = 0
     with tempfile.TemporaryDirectory(prefix="filmstrips-") as scratch:
         folder = Path(scratch)
-        count = extract_frames(ffmpeg, video, width, height, folder)
+        count, recorded = extract_frames(ffmpeg, video, width, height, folder)
         if count == 0:
             print("filmstrip_sheets: ffmpeg wrote no frames; no strips cut", file=sys.stderr)
             return 0
@@ -716,7 +698,6 @@ def cut_strips(args: argparse.Namespace, strips: list[Strip], output: Path) -> i
             f"{sum(1 for card in cards if card.is_title)} title cards and {sum(1 for card in cards if not card.is_title)} end cards, "
             f"{numbered} of them with a number that reads, for the timeline's {len(complete)} strips"
         )
-        recorded = frame_times(ffmpeg, video)
         print(f"filmstrip_sheets: {recorder_note(recorded, count / RATE)}")
         save_cards(cards, folder, output / "cards.jpg", args.quality)
         if numbered and any(strip.number is not None for strip in complete):

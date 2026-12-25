@@ -185,27 +185,54 @@ struct ScreenshotTests {
     /// Whether the stage has been warmed up in this process.
     private static var isStagePrepared = false
 
+    /// The one window every filmstrip plays in, put up once and left up, black between strips. A
+    /// window made for each strip reached the display late on CI: the card before it stayed on
+    /// screen for up to a second and a half more, and six of twenty-seven title cards never showed
+    /// at all, while whatever changed inside a window that was already up showed on time.
+    private static var stage: UIWindow?
+
+    private static func stageWindow() throws -> UIWindow {
+        if let stage {
+            return stage
+        }
+        let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(origin: .zero, size: scene.screen.bounds.size)
+        window.overrideUserInterfaceStyle = .dark
+        // Above the app's own window, which has been seen on top of a strip in CI's video, and
+        // under the windows the screenshots and the shader tests put up for themselves.
+        window.windowLevel = .alert
+        window.rootViewController = restingController()
+        window.makeKeyAndVisible()
+        stage = window
+        return window
+    }
+
+    /// What the stage shows between strips: black.
+    private static func restingController() -> UIViewController {
+        let controller = UIViewController()
+        controller.view.backgroundColor = .black
+        return controller
+    }
+
     /// Warms the stage once per process, as the app does at launch (`RootView`): every shader's
     /// pipeline is compiled and the warm-up view drawn, so the first battle on screen doesn't stall
     /// on compilation and the strips measure the app, not the first use of the GPU.
     static func prepareStage() async throws {
         guard !isStagePrepared else { return }
         isStagePrepared = true
-        let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
-        let window = UIWindow(windowScene: scene)
-        window.frame = CGRect(origin: .zero, size: scene.screen.bounds.size)
-        window.windowLevel = .alert + 1
+        let window = try stageWindow()
         window.rootViewController = UIHostingController(rootView: ZStack {
             Color.black.ignoresSafeArea()
             ShaderWarmup()
         })
-        window.makeKeyAndVisible()
         let began = Date()
         await ShaderEffects.warmUp()
         let compiled = Date().timeIntervalSince(began)
-        try await Task.sleep(for: .milliseconds(600))
-        window.isHidden = true
-        window.rootViewController = nil
+        // Long enough for the warm-up to be drawn, and for the window, new with this call, to
+        // have reached the display before the first card goes up in it.
+        try await Task.sleep(for: .milliseconds(1500))
+        window.rootViewController = restingController()
         // How long the compile took, for the timeline's readers (the strips' lines carry `start=`).
         let output = URL(fileURLWithPath: try #require(Self.directory), isDirectory: true).appendingPathComponent("filmstrips", isDirectory: true)
         try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
@@ -240,13 +267,8 @@ struct ScreenshotTests {
         // lives on its own clock here (the stills hold it).
         DayCycle.fixedPalette = .day
         HorizonLife.fixedTime = nil
-        let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let (view, controller, action) = try make()
-        let window = UIWindow(windowScene: scene)
-        window.frame = CGRect(origin: .zero, size: scene.screen.bounds.size)
-        window.overrideUserInterfaceStyle = .dark
-        // Above the app's own window, which has been seen on top of a strip in CI's video.
-        window.windowLevel = .alert + 1
+        let window = try Self.stageWindow()
         // A title card first, so the strip can be found in CI's video of the simulator: it and the
         // end card carry the strip's number in this run.
         Self.stripsPlayed += 1
@@ -311,8 +333,7 @@ struct ScreenshotTests {
         let endCard = Date()
         try await Task.sleep(for: .milliseconds(400))
         try ((try? String(contentsOf: timeline, encoding: .utf8)) ?? "").appending("  \(name) endcard=\(endCard.timeIntervalSince1970)\n").write(to: timeline, atomically: true, encoding: .utf8)
-        window.isHidden = true
-        window.rootViewController = nil
+        window.rootViewController = Self.restingController()
     }
 
     /// How many strips this process has played. Each strip's cards carry its number.
