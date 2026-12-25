@@ -257,10 +257,11 @@ struct ScreenshotTests {
         let card = Date()
         try await Task.sleep(for: .milliseconds(700))
         // Name, length, when its card went up and when the view did (Unix time, to line up with
-        // CI's video), the app's state then (0 active, 1 inactive, 2 background) and the number
-        // on its cards.
+        // CI's video), the app's state then (0 active, 1 inactive, 2 background), the number on
+        // its cards, and how many timelines are ticking with only the card up: none, unless
+        // something goes on animating off screen.
         let timeline = directory.appendingPathComponent("timeline.txt")
-        let entry = "\(name) \(seconds)s card=\(card.timeIntervalSince1970) start=\(Date().timeIntervalSince1970) state=\(UIApplication.shared.applicationState.rawValue) scenes=\(UIApplication.shared.connectedScenes.count)\(number.map { " code=\($0)" } ?? "")\n"
+        let entry = "\(name) \(seconds)s card=\(card.timeIntervalSince1970) start=\(Date().timeIntervalSince1970) state=\(UIApplication.shared.applicationState.rawValue) scenes=\(UIApplication.shared.connectedScenes.count)\(number.map { " code=\($0)" } ?? "") timelines=\(MotionBudget.shared.liveTimelines)\n"
         try ((try? String(contentsOf: timeline, encoding: .utf8)) ?? "").appending(entry).write(to: timeline, atomically: true, encoding: .utf8)
         // While the strip plays, what the frameworks log goes to a file instead of down the pipe to
         // Xcode, which has held the main thread for seconds at a time (`StandardErrorDiversion`).
@@ -280,7 +281,9 @@ struct ScreenshotTests {
         try await Task.sleep(for: .seconds(seconds))
         let stalls = watchdog.stop()
         let logged = diversion?.end()
-        var after = "  \(name) action=\(actionDate.timeIntervalSince1970) end=\(Date().timeIntervalSince1970) state=\(UIApplication.shared.applicationState.rawValue) stalls=\(MainThreadWatchdog.describe(stalls, from: actionDate))\n"
+        // With the stalls, how many timelines the screen has ticking as the strip ends (the
+        // performance overlay's count, which has a budget for each screen).
+        var after = "  \(name) action=\(actionDate.timeIntervalSince1970) end=\(Date().timeIntervalSince1970) state=\(UIApplication.shared.applicationState.rawValue) timelines=\(MotionBudget.shared.liveTimelines) stalls=\(MainThreadWatchdog.describe(stalls, from: actionDate))\n"
         // Where the main thread was during any stall of a second or more, and whether it stood
         // still alone.
         for hang in watchdog.hangsSeen {

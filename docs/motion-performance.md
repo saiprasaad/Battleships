@@ -112,10 +112,17 @@ its title card, its action, its end and its end card, and every stall of the mai
 watchdog saw while it played, relative to the action:
 
 ```
-battle-hit 2.6s card=1793291060.82 start=1793291061.53 state=0 scenes=1 code=19
-  battle-hit action=1793291063.78 end=1793291066.39 state=0 stalls=+0.02s:0.14s
+battle-hit 2.6s card=1793291060.82 start=1793291061.53 state=0 scenes=1 code=19 timelines=0
+  battle-hit action=1793291063.78 end=1793291066.39 state=0 timelines=4 stalls=+0.02s:0.14s
   battle-hit endcard=1793291066.71
 ```
+
+`timelines` is the performance overlay's count (above): how many clocks are ticking, first with
+only the title card up, then as the strip ends. The first should be 0; anything else is animating
+off screen, and takes the main thread's time from every strip after it. The second is the
+screen's own, to hold against its budget. The tests run inside the app, so the app shows an empty
+window while it hosts them (`BattleshipsApp`): its own first screen is the welcome screen, whose
+ocean, radar and horizon would otherwise run under every strip.
 
 The video does not keep time with the clock, so nothing in it can be found by when it happened.
 Twice the recording has left out more than a minute in one piece: strips three to thirteen of one
@@ -164,7 +171,10 @@ written, by kind and count, with numbers blanked:
 
 A runtime warning of SwiftUI's on that list is a bug whether or not it held anything up. A stall
 of a second or more as a screen is first built is common on CI's simulator, and its stacks say in
-what; none of it has been measured on a device.
+what. With the log out of the way they have named three things, none of them the app's code: the
+first look-up of an SF Symbol in the system's catalogue (CoreUI reading a page of it, for a bar
+item's image), Metal compiling a pipeline the first time an effect is drawn, and a frame waiting
+for the simulator's GPU to schedule it. None of it has been measured on a device.
 
 ### The review sheets
 

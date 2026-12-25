@@ -82,6 +82,8 @@ class Strip:
     end: float | None = None       # the strip ended
     end_card: float | None = None  # the end card went up
     number: int | None = None      # the number on its two cards
+    timelines_before: int | None = None  # timelines ticking with only its title card up
+    timelines_end: int | None = None     # and as the strip ended
     stalls: list[tuple[float, float]] = field(default_factory=list)  # (start relative to the action, length)
     notes: str = ""
 
@@ -102,22 +104,25 @@ def parse_timeline(text: str) -> tuple[list[Strip], list[str]]:
         words = line.split()
         name = words[0]
         if line.startswith(" ") and name in strips:
-            # "  <name> action=… end=… state=… stalls=…" once the strip has played, and
-            # "  <name> endcard=…" once its end card is up.
+            # "  <name> action=… end=… state=… timelines=… stalls=…" once the strip has played,
+            # and "  <name> endcard=…" once its end card is up.
             strip = strips[name]
             if "action" in fields:
                 strip.action = _number(fields.get("action"))
                 strip.end = _number(fields.get("end"))
                 strip.stalls = _stalls(fields.get("stalls", "none"))
+                strip.timelines_end = _count(fields.get("timelines"))
                 if fields.get("state", "0") != "0":
                     strip.notes = f"app state {fields['state']} at the end"
             if "endcard" in fields:
                 strip.end_card = _number(fields.get("endcard"))
         elif len(words) > 1 and re.fullmatch(r"[\d.]+s", words[1]) and "start" in fields:
-            # "<name> <seconds>s card=… start=… state=… scenes=… code=…": the strip's first line.
+            # "<name> <seconds>s card=… start=… state=… scenes=… code=… timelines=…": the strip's
+            # first line.
             strip = Strip(name=name, seconds=float(words[1][:-1]))
             strip.start = _number(fields.get("start"))
             strip.card = _number(fields.get("card"))
+            strip.timelines_before = _count(fields.get("timelines"))
             if strip.card is None and strip.start is not None:
                 # Timelines from before the card's own time was noted: it went up 0.7 s earlier.
                 strip.card = strip.start - 0.7
@@ -160,6 +165,11 @@ def _number(text: str | None) -> float | None:
         return float(text) if text is not None else None
     except ValueError:
         return None
+
+
+def _count(value: str | None) -> int | None:
+    number = _number(value)
+    return int(number) if number is not None else None
 
 
 def _stalls(text: str) -> list[tuple[float, float]]:
@@ -606,6 +616,39 @@ def in_stall(strip: Strip, relative: float) -> bool:
     return any(start <= relative < start + length for start, length in strip.stalls)
 
 
+def stalled_share(strip: Strip) -> float | None:
+    """How much of the time from the strip's action to its end the main thread spent stalled."""
+    if strip.action is None or strip.end is None or strip.end <= strip.action:
+        return None
+    length = strip.end - strip.action
+    stalled = sum(max(0.0, min(start + stall, length) - max(start, 0.0)) for start, stall in strip.stalls)
+    return stalled / length
+
+
+def timelines_note(strip: Strip) -> str:
+    """How many timelines were ticking as the strip ended, and before it began if any were: the
+    performance overlay's count, which has a budget for each screen."""
+    parts = []
+    if strip.timelines_end is not None:
+        parts.append(f"{strip.timelines_end} timeline{'' if strip.timelines_end == 1 else 's'} ticking at the end")
+    if strip.timelines_before:
+        parts.append(f"{strip.timelines_before} ticking before it began")
+    return ", ".join(parts)
+
+
+def busy_note(strips: list[Strip]) -> str | None:
+    """How busy the main thread was over the whole run, for the log: on a simulator that keeps up,
+    a strip's stalls are the few its own screen causes."""
+    shares = sorted(share for share in (stalled_share(strip) for strip in strips) if share is not None)
+    if not shares:
+        return None
+    middle = shares[len(shares) // 2]
+    return (
+        f"the main thread was stalled for {middle:.0%} of the middle strip's time from its action to its end "
+        f"({shares[0]:.0%} of the least stalled, {shares[-1]:.0%} of the most)"
+    )
+
+
 def recorder_note(recorded: list[float], seconds: float) -> str:
     """What the recorder wrote, for the log: how many frames, and each second or more without one."""
     if len(recorded) < 2:
@@ -722,6 +765,8 @@ def cut_strips(args: argparse.Namespace, strips: list[Strip], output: Path) -> i
                 f"{strip.seconds:g} s, every {step / RATE * 1000:.0f} ms, times from the action{legend}; "
                 f"{stall_note(strip)}; {placement.how}"
             )
+            if timelines_note(strip):
+                subtitle += f"; {timelines_note(strip)}"
             if strip.notes:
                 subtitle += f"; {strip.notes}"
             if cells:
@@ -876,6 +921,19 @@ def main() -> int:
     unfinished = [strip.name for strip in strips if not strip.is_complete]
     if unfinished:
         print(f"filmstrip_sheets: never finished: {', '.join(unfinished)}", file=sys.stderr)
+    busy = busy_note(strips)
+    if busy:
+        print(f"filmstrip_sheets: {busy}")
+    counted = [strip for strip in strips if strip.timelines_end is not None]
+    if counted:
+        print("filmstrip_sheets: timelines ticking as each strip ended: " + ", ".join(f"{strip.name} {strip.timelines_end}" for strip in counted))
+    off_screen = [f"{strip.name} ({strip.timelines_before})" for strip in strips if strip.timelines_before]
+    if off_screen:
+        print(
+            f"filmstrip_sheets: timelines were ticking before {len(off_screen)} of {len(strips)} strips began, so something "
+            f"animates off screen: {', '.join(off_screen)}",
+            file=sys.stderr,
+        )
     if not Path(args.video).exists():
         print(f"filmstrip_sheets: no video at {args.video}; no strips cut", file=sys.stderr)
         return 0
