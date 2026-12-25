@@ -89,6 +89,8 @@ struct GameOverOverlay: View {
     @State private var hasLanded = false
     /// Bumped when the lightning cue fires; `LightningFlash` plays on the change.
     @State private var strikes = 0
+    /// Bumped when the stats start to roll; their ticks play on the change.
+    @State private var statRolls = 0
     @AccessibilityFocusState private var isTitleFocused: Bool
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.motionPolicy) private var policy
@@ -148,6 +150,7 @@ struct GameOverOverlay: View {
             try? await Task.sleep(for: .milliseconds(600))
             isTitleFocused = true
         }
+        .task(id: statRolls) { await tickThroughTheRoll() }
     }
 
     // MARK: The sheets
@@ -204,8 +207,26 @@ struct GameOverOverlay: View {
             if !policy.collapsesSequences, !isSkipped {
                 app?.feedback.play(.thunder)
             }
+        case "stats":
+            // Only numbers that roll tick: a battle given up before a shot shows its zeros at once.
+            if !policy.collapsesSequences, !isSkipped, summary.stats.shotsFired > 0 {
+                statRolls += 1
+            }
         default:
             break
+        }
+    }
+
+    /// The counters' ticks: one as the roll passes each part of the way, so they come quickly at
+    /// first and spread as the numbers land. Skipping the ceremony stops them.
+    private func tickThroughTheRoll() async {
+        guard statRolls > 0 else { return }
+        let clock = ContinuousClock()
+        let start = clock.now
+        for time in Easing.easeOutCrossings(steps: FinaleBeat.statsTicks, duration: FinaleBeat.statsRoll) {
+            try? await clock.sleep(until: start + .seconds(time))
+            guard !Task.isCancelled, !isSkipped else { return }
+            app?.feedback.play(.tick)
         }
     }
 

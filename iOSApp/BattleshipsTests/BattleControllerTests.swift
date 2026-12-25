@@ -815,6 +815,215 @@ struct BattleControllerTests {
         again.viewDidDisappear()
     }
 
+    @Test func theFireCracklesWhileAShipOfThePlayersBurns() async throws {
+        let (app, feedback) = try makeSignedInTestApp()
+        let summary = makeSummary(status: .active, you: .one, turn: .one)
+        let fleet = Rules.classic.randomFleet()
+        let destroyer = try #require(fleet.first { $0.length == 2 })
+        let cruiser = try #require(fleet.first { $0.length == 3 })
+        let on = FeedbackRecorder.LoopChange(event: .burning, isOn: true)
+        let off = FeedbackRecorder.LoopChange(event: .burning, isOn: false)
+        var moves = [Move(player: .one, target: Coordinate("A1")!, result: .miss)]
+        app.online.apply(GameDetail(summary: summary, yourFleet: fleet, knownOpponentShips: [], moves: moves))
+        let controller = BattleController(route: .online(summary.id), app: app)
+        controller.beats = .instant
+        controller.impactDuration = .seconds(60)
+        controller.seenMoveCounts = SeenMoveCounts(defaults: try #require(UserDefaults(suiteName: "SeenMoves-\(UUID().uuidString)")))
+        controller.viewDidAppear()
+        #expect(feedback.loops.isEmpty, "nothing burns yet")
+
+        // A hit on the destroyer: it burns from the landing.
+        moves.append(Move(player: .two, target: destroyer.cells[0], result: .hit))
+        app.online.apply(GameDetail(summary: summary, yourFleet: fleet, knownOpponentShips: [], moves: moves))
+        controller.syncMoves()
+        #expect(feedback.loops == [on])
+
+        // A hit on the cruiser too changes nothing: the stage is told once.
+        moves.append(Move(player: .one, target: Coordinate("A2")!, result: .miss))
+        moves.append(Move(player: .two, target: cruiser.cells[0], result: .hit))
+        app.online.apply(GameDetail(summary: summary, yourFleet: fleet, knownOpponentShips: [], moves: moves))
+        controller.syncMoves()
+        #expect(feedback.loops == [on])
+
+        // The destroyer goes under; the cruiser still burns.
+        moves.append(Move(player: .one, target: Coordinate("A3")!, result: .miss))
+        moves.append(Move(player: .two, target: destroyer.cells[1], result: .sunk(destroyer.kind)))
+        app.online.apply(GameDetail(summary: summary, yourFleet: fleet, knownOpponentShips: [], moves: moves))
+        controller.syncMoves()
+        #expect(feedback.loops == [on])
+
+        // The fire goes with the screen, and comes back with it.
+        controller.viewDidDisappear()
+        #expect(feedback.loops == [on, off])
+        controller.viewDidAppear()
+        #expect(feedback.loops == [on, off, on])
+
+        // The cruiser goes under: nothing is left burning.
+        moves.append(Move(player: .one, target: Coordinate("A4")!, result: .miss))
+        moves.append(Move(player: .two, target: cruiser.cells[1], result: .hit))
+        moves.append(Move(player: .one, target: Coordinate("A5")!, result: .miss))
+        moves.append(Move(player: .two, target: cruiser.cells[2], result: .sunk(cruiser.kind)))
+        app.online.apply(GameDetail(summary: summary, yourFleet: fleet, knownOpponentShips: [], moves: moves))
+        controller.syncMoves()
+        #expect(feedback.loops == [on, off, on, off])
+        controller.viewDidDisappear()
+        #expect(feedback.loops == [on, off, on, off])
+    }
+
+    @Test func aShipBurnsUntilTheShellThatSinksItLands() async throws {
+        let (app, feedback) = try makeSignedInTestApp()
+        let summary = makeSummary(status: .active, you: .one, turn: .one)
+        let fleet = Rules.classic.randomFleet()
+        let destroyer = try #require(fleet.first { $0.length == 2 })
+        let on = FeedbackRecorder.LoopChange(event: .burning, isOn: true)
+        let off = FeedbackRecorder.LoopChange(event: .burning, isOn: false)
+        let earlier = [
+            Move(player: .one, target: Coordinate("A1")!, result: .miss),
+            Move(player: .two, target: destroyer.cells[0], result: .hit),
+        ]
+        app.online.apply(GameDetail(summary: summary, yourFleet: fleet, knownOpponentShips: [], moves: earlier))
+        let controller = BattleController(route: .online(summary.id), app: app)
+        controller.beats = .instant
+        controller.beats.whistle = 60
+        controller.impactDuration = .seconds(60)
+        controller.seenMoveCounts = SeenMoveCounts(defaults: try #require(UserDefaults(suiteName: "SeenMoves-\(UUID().uuidString)")))
+
+        // A game resumed with a ship already on fire crackles from the first look.
+        controller.viewDidAppear()
+        #expect(feedback.loops == [on])
+
+        // The shell that will sink it is on its way: the ship burns until it lands.
+        let later = earlier + [
+            Move(player: .one, target: Coordinate("A2")!, result: .miss),
+            Move(player: .two, target: destroyer.cells[1], result: .sunk(destroyer.kind)),
+        ]
+        app.online.apply(GameDetail(summary: summary, yourFleet: fleet, knownOpponentShips: [], moves: later))
+        controller.syncMoves()
+        #expect(controller.telegraph?.coordinate == destroyer.cells[1])
+        #expect(feedback.loops == [on])
+
+        controller.skipSequences()
+        #expect(controller.telegraph == nil)
+        #expect(feedback.loops == [on, off])
+        controller.viewDidDisappear()
+    }
+
+    @Test func theEndOfTheBattlePutsTheFireOut() async throws {
+        let (app, feedback) = try makeSignedInTestApp()
+        let summary = makeSummary(status: .active, you: .one, turn: .one)
+        let fleet = Rules.classic.randomFleet()
+        let carrier = try #require(fleet.first { $0.length == 5 })
+        let on = FeedbackRecorder.LoopChange(event: .burning, isOn: true)
+        let off = FeedbackRecorder.LoopChange(event: .burning, isOn: false)
+        let moves = [
+            Move(player: .one, target: Coordinate("A1")!, result: .miss),
+            Move(player: .two, target: carrier.cells[0], result: .hit),
+        ]
+        app.online.apply(GameDetail(summary: summary, yourFleet: fleet, knownOpponentShips: [], moves: moves))
+        let controller = BattleController(route: .online(summary.id), app: app)
+        controller.beats = .instant
+        controller.seenMoveCounts = SeenMoveCounts(defaults: try #require(UserDefaults(suiteName: "SeenMoves-\(UUID().uuidString)")))
+        controller.viewDidAppear()
+        #expect(feedback.loops == [on])
+
+        // The opponent resigns: the battle is over, and so is its fire.
+        var ended = summary
+        ended.status = .finished
+        ended.outcome = Outcome(winner: .one, reason: .resignation)
+        app.online.apply(GameDetail(summary: ended, yourFleet: fleet, knownOpponentShips: [], moves: moves))
+        controller.syncMoves()
+        #expect(controller.phase == .finished)
+        #expect(feedback.loops == [on, off])
+        controller.viewDidDisappear()
+
+        // Looking at the finished game again lights nothing.
+        let reopened = BattleController(route: .online(summary.id), app: app)
+        reopened.beats = .instant
+        reopened.seenMoveCounts = controller.seenMoveCounts
+        reopened.viewDidAppear()
+        #expect(feedback.loops == [on, off])
+        reopened.viewDidDisappear()
+    }
+
+    @Test func theTurnPassingToAnOnlineOpponentTicks() async throws {
+        let (app, feedback) = try makeSignedInTestApp()
+        let summary = makeSummary(status: .active, you: .one, turn: .one)
+        let fleet = Rules.classic.randomFleet()
+        app.online.apply(GameDetail(summary: summary, yourFleet: fleet, knownOpponentShips: [], moves: [
+            Move(player: .one, target: Coordinate("A1")!, result: .miss),
+            Move(player: .two, target: Coordinate("B2")!, result: .miss),
+        ]))
+        let controller = BattleController(route: .online(summary.id), app: app)
+        controller.beats = .instant
+        controller.beats.turnPass = 0.45
+        controller.seenMoveCounts = SeenMoveCounts(defaults: try #require(UserDefaults(suiteName: "SeenMoves-\(UUID().uuidString)")))
+        controller.viewDidAppear()
+        #expect(controller.isMyTurn)
+        #expect(!feedback.events.contains(.theirTurn))
+
+        // The player's shot lands: the turn leaves, with a tick once the bezel's sweep has come round.
+        var theirs = summary
+        theirs.turn = .two
+        app.online.apply(GameDetail(summary: theirs, yourFleet: fleet, knownOpponentShips: [], moves: [
+            Move(player: .one, target: Coordinate("A1")!, result: .miss),
+            Move(player: .two, target: Coordinate("B2")!, result: .miss),
+            Move(player: .one, target: Coordinate("C3")!, result: .miss),
+        ]))
+        controller.syncMoves()
+        #expect(controller.displayedTurn == .two)
+        #expect(feedback.events.suffix(2) == [.miss, .theirTurn])
+        #expect(feedback.variation(of: .theirTurn)?.delay == 0.45)
+
+        // The opponent's reply hands it back with the sting, not the tick.
+        app.online.apply(GameDetail(summary: summary, yourFleet: fleet, knownOpponentShips: [], moves: [
+            Move(player: .one, target: Coordinate("A1")!, result: .miss),
+            Move(player: .two, target: Coordinate("B2")!, result: .miss),
+            Move(player: .one, target: Coordinate("C3")!, result: .miss),
+            Move(player: .two, target: Coordinate("D4")!, result: .miss),
+        ]))
+        controller.syncMoves()
+        #expect(controller.displayedTurn == .one)
+        #expect(feedback.events.filter { $0 == .theirTurn }.count == 1)
+        #expect(feedback.events.last == .turnSting)
+        controller.viewDidDisappear()
+    }
+
+    @Test func theComputersGunsSayWhoseTurnItIs() async throws {
+        let (_, feedback, match, controller) = try makeSoloBattle()
+        await controller.load()
+        controller.tapTarget(try water(in: match))
+        await controller.fire()
+        #expect(feedback.events.contains(.incoming))
+        #expect(!feedback.events.contains(.theirTurn), "the computer answers at once")
+    }
+
+    @Test func theShotThatEndsTheBattleHandsNothingOver() async throws {
+        let (app, feedback) = try makeSignedInTestApp()
+        let summary = makeSummary(status: .active, you: .one, turn: .one)
+        let fleet = Rules.classic.randomFleet()
+        let opened = [
+            Move(player: .one, target: Coordinate("A1")!, result: .miss),
+            Move(player: .two, target: Coordinate("B2")!, result: .miss),
+        ]
+        app.online.apply(GameDetail(summary: summary, yourFleet: fleet, knownOpponentShips: [], moves: opened))
+        let controller = BattleController(route: .online(summary.id), app: app)
+        controller.beats = .instant
+        controller.beats.finaleCard = 60
+        controller.seenMoveCounts = SeenMoveCounts(defaults: try #require(UserDefaults(suiteName: "SeenMoves-\(UUID().uuidString)")))
+        controller.viewDidAppear()
+
+        var ended = summary
+        ended.status = .finished
+        ended.outcome = Outcome(winner: .one, reason: .fleetDestroyed)
+        let finalShot = Move(player: .one, target: Coordinate("C3")!, result: .sunk(.destroyer))
+        app.online.apply(GameDetail(summary: ended, yourFleet: fleet, knownOpponentShips: [], moves: opened + [finalShot]))
+        controller.syncMoves()
+        #expect(controller.finale?.didWin == true)
+        #expect(feedback.events.contains(.finalBlow))
+        #expect(!feedback.events.contains(.theirTurn))
+        controller.viewDidDisappear()
+    }
+
     @Test func seenMoveCountsOnlyEverGrow() throws {
         let defaults = try #require(UserDefaults(suiteName: "SeenMoves-\(UUID().uuidString)"))
         let seen = SeenMoveCounts(defaults: defaults)

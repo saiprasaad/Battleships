@@ -114,6 +114,8 @@ struct Beats: Sendable {
     var whistle = Timing.whistle
     /// The enemy's landing to the turn sting.
     var turnSting = Timing.turnSting
+    /// The player's landing to the tick of the turn passing to an online opponent.
+    var turnPass = Timing.turnPass
     /// The last landing to the outcome card.
     var finaleCard = Timing.finaleCard
     /// The same under `prefersReducedFinale`.
@@ -139,6 +141,7 @@ struct Beats: Sendable {
         beats.stampHold = 0
         beats.whistle = 0
         beats.turnSting = 0
+        beats.turnPass = 0
         beats.finaleCard = 0
         beats.finaleCardReduced = 0
         beats.catchUpStep = 0
@@ -436,6 +439,8 @@ final class BattleController {
     @ObservationIgnored private var computerTurn: Latch?
     /// The computer's pause, telegraph and shot are scheduled.
     @ObservationIgnored private var isComputerTurnPlaying = false
+    /// The fire's crackle is on: one of the player's ships burns in a battle on screen.
+    @ObservationIgnored private var isFireCrackling = false
     @ObservationIgnored private var apexWatch: Task<Void, Never>?
     @ObservationIgnored private var idleWatch: Task<Void, Never>?
     /// How long each beat takes. Tests set `.instant`.
@@ -663,6 +668,7 @@ final class BattleController {
         finale = nil
         opening = nil
         isCatchingUp = false
+        updateFireLoop()
         if case .online = route, let seen = seenMoveCount {
             seenMoveCounts.mark(gameID, count: seen)
         }
@@ -1018,6 +1024,8 @@ final class BattleController {
     /// of the history, so opening a game doesn't replay every shot; in an online game it replays the
     /// opponent's shots made since the game was last on screen.
     func syncMoves() {
+        // Whatever this look finds (a game resumed with ships on fire, one that just ended, none at all).
+        defer { updateFireLoop() }
         // Noted before there is a board to look at (there is none while matchmaking), so that when
         // an opponent is found the opening leads with the Match Found card.
         if onlineGame?.summary.status == .matchmaking {
@@ -1169,6 +1177,7 @@ final class BattleController {
         let move = landing.move
         let isMine = landing.isMine
         defer {
+            updateFireLoop()
             if !isMine, isSolo {
                 finishComputerTurn()
             }
@@ -1310,8 +1319,15 @@ final class BattleController {
         if isMine {
             // Input reopens; against the computer its turn begins (at the stamp after a sunk).
             isSubmitting = false
-            if case let .solo(id) = route, !computerWaitsForTheStamp {
-                startComputerTurn(in: id)
+            switch route {
+            case let .solo(id):
+                if !computerWaitsForTheStamp {
+                    startComputerTurn(in: id)
+                }
+            case .online:
+                // The turn has left for someone who may take their time: the faintest tick as the
+                // bezel's dim sweep comes round. (The computer answers at once; its guns say so.)
+                app.feedback.play(.theirTurn, variation: FeedbackVariation(delay: beats.turnPass))
             }
         } else if isMyTurn {
             schedule([BattleSequence.Beat(at: beats.turnSting) { [weak self] in
@@ -1321,6 +1337,30 @@ final class BattleController {
             }])
             watchForIdleness()
         }
+    }
+
+    /// One of the player's ships shows a fire: a shot that has landed struck it, and it is still
+    /// afloat on screen (a hull whose last shell is in the air burns until that lands).
+    private var isOwnFleetBurning: Bool {
+        guard let perspective else { return false }
+        let inTheAir = Set(pendingLandings.filter { !$0.isMine }.map(\.move.target))
+        let struck = Set(perspective.enemyShots.map(\.target)).subtracting(inTheAir)
+        guard !struck.isEmpty else { return false }
+        return perspective.myFleet.contains { ship in
+            let cells = ship.cells
+            return cells.contains(where: struck.contains) && !cells.allSatisfy(struck.contains)
+        }
+    }
+
+    /// The fire's crackle loops while one of the player's ships burns in a battle on screen. It
+    /// stops as the last burning hull goes under, at the landing that ends the battle, and when the
+    /// screen goes away. The sound stage is only told when that changes.
+    private func updateFireLoop() {
+        let isBeingFought = phase == .battle || !pendingLandings.isEmpty
+        let crackles = isOnScreen && isBeingFought && isOwnFleetBurning
+        guard crackles != isFireCrackling else { return }
+        isFireCrackling = crackles
+        app.feedback.setLoop(.burning, isOn: crackles)
     }
 
     private func stamp(_ ship: ShipPlacement, on board: BoardSide) {

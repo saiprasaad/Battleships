@@ -48,7 +48,7 @@ enum FeedbackEvent: CaseIterable, Sendable {
     case toastSuccess
     /// A toast with bad news.
     case toastError
-    /// A counter step; very quiet, short.
+    /// A counter step, very quiet and short: the end-of-battle stats ticking up through their roll.
     case tick
     /// Headline: one ship left. `variation.isMine` says whose: yours (down) or theirs (up).
     case lastShip
@@ -62,9 +62,11 @@ enum FeedbackEvent: CaseIterable, Sendable {
     case sunkOwn
     /// A splash right beside a ship: a taller column.
     case nearMiss
-    /// The turn passes to the opponent: a soft low tick.
+    /// The turn passes to an online opponent: a soft low tick, `Timing.turnPass` after the player's
+    /// shell lands. (The computer answers at once; its guns say whose turn it is.)
     case theirTurn
-    /// A loop while any own ship burns. Sound only: `setLoop(.burning, isOn:)`, never `play`.
+    /// A loop while any own ship burns: hit and still afloat, in a battle on screen. Sound only:
+    /// `setLoop(.burning, isOn:)`, never `play`.
     case burning
     /// A firework bursts at its apex (victory ceremony; at most two a second).
     case firework

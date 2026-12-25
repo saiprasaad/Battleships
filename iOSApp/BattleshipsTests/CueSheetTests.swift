@@ -64,6 +64,20 @@ struct CueSheetTests {
         expectClose(Easing.linear(-1), 0)
     }
 
+    @Test func aCountersTicksFollowItsRoll() {
+        let ticks = Easing.easeOutCrossings(steps: 8, duration: 0.8)
+        #expect(ticks.count == 8)
+        expectClose(ticks[3], 0.8 * (1 - cbrt(0.5)), "half way up the curve")
+        expectClose(ticks[7], 0.8, "the last as the number lands")
+        for (index, time) in ticks.enumerated() {
+            expectClose(Easing.easeOut(time / 0.8), Double(index + 1) / 8)
+        }
+        let gaps = zip(ticks.dropFirst(), ticks).map { $0 - $1 }
+        #expect(gaps == gaps.sorted(), "they spread as the roll slows")
+        #expect(Easing.easeOutCrossings(steps: 0, duration: 0.8).isEmpty)
+        #expect(Easing.easeOutCrossings(steps: 8, duration: 0).isEmpty)
+    }
+
     @Test func staggerOffsetsEachIndex() {
         // "rows" runs 0.4…0.7; with a 0.1 s stagger the second row runs 0.5…0.8, the third 0.6…0.9.
         let frame = sheet.frame(at: 0.55, collapsed: false)

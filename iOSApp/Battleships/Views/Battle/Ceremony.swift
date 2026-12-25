@@ -23,6 +23,8 @@ enum FinaleBeat {
     /// The stats roll from this beat of the victory sheet, over `statsRoll`; the rating over `ratingRoll`.
     static let statsStart: TimeInterval = 1.6
     static let statsRoll: TimeInterval = 0.8
+    /// The counter ticks heard through the stats' roll.
+    static let statsTicks = 8
     static let ratingRoll: TimeInterval = 1.4
 }
 

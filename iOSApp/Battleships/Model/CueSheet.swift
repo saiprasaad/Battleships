@@ -46,6 +46,16 @@ enum Easing {
     static func clamp(_ value: Double) -> Double {
         min(max(value, 0), 1)
     }
+
+    /// When a roll on `easeOut` over `duration` seconds passes each of `steps` equal parts of the
+    /// way, the last as it lands: where a counter's ticks fall, close together at first and
+    /// spreading as the number settles.
+    static func easeOutCrossings(steps: Int, duration: TimeInterval) -> [TimeInterval] {
+        guard steps > 0, duration > 0 else { return [] }
+        return (1...steps).map { step in
+            duration * (1 - cbrt(1 - Double(step) / Double(steps)))
+        }
+    }
 }
 
 /// The choreography of a set piece as a value: named cues on one timeline `total` seconds long. A

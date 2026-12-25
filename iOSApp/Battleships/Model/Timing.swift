@@ -23,6 +23,7 @@ enum Timing {
     static let whistle: TimeInterval = 0.45          // telegraph length, the last part of the enemy's pause
     static let incomingStreak: TimeInterval = 0.12
     static let turnSting: TimeInterval = 0.6         // after the enemy's landing
+    static let turnPass: TimeInterval = 0.45         // after the player's landing: the bezel's dim sweep has come round
     static let calloutHold: TimeInterval = 2.4
     static let bannerHold: TimeInterval = 2.4
     // The finale
