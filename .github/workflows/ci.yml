@@ -65,8 +65,13 @@ jobs:
           TEST_DATABASE_URL: postgres://battleships:battleships@postgres:5432/battleships_test
         run: swift test --package-path Server
 
+  # After the iOS job, whatever its result, not beside it: when GitHub is short of macOS runners
+  # it gives a run one at a time, and cancels a job that has waited fifteen minutes for one. Side
+  # by side, the job that came second was cancelled in six runs of ten, and the run read as failed.
   server-macos:
     name: Server tests (macOS)
+    needs: ios
+    if: ${{ !cancelled() }}
     runs-on: macos-latest
     timeout-minutes: 30
     steps:
