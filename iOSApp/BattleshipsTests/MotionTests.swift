@@ -203,14 +203,18 @@ struct BeatSchedulerTests {
 
     @Test func cancelRunsNothingMore() async throws {
         let log = Log()
+        // The second cue is far off: on a busy machine the scheduler's first turn can come late
+        // enough that a cue a few hundredths of a second away has fired before the cancel.
         let sheet = BeatScheduler([
             BeatScheduler.Cue(at: 0) { log.entries.append("a") },
-            BeatScheduler.Cue(at: 0.03) { log.entries.append("b") },
+            BeatScheduler.Cue(at: 10) { log.entries.append("b") },
         ], onFinish: { log.finished = true })
         sheet.play()
         try await waitUntil { log.entries.count == 1 }
         sheet.cancel()
         #expect(!sheet.isPlaying)
+        sheet.skip()
+        #expect(log.entries == ["a"], "a cancelled scheduler has nothing left to land")
         try await Task.sleep(for: .milliseconds(80))
         #expect(log.entries == ["a"])
         #expect(!log.finished, "a cancelled scheduler never finishes")
