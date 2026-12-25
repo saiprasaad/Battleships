@@ -84,15 +84,15 @@ private struct LaserDashes: View {
 
     var body: some View {
         let cell = geometry.cell
-        let grid = geometry.gridRect
-        let center = geometry.center(of: target)
         let progress = Motion.easeOut(Motion.cycle(seconds, period: LockOnBeat.dashPeriod))
         let fade = sin(progress * .pi)
+        // Each arm reaches from the cell to the board's edge: no way at all from a cell on that edge.
+        let clearance = geometry.clearance(around: target)
         let arms: [(dx: CGFloat, dy: CGFloat, reach: CGFloat)] = [
-            (-1, 0, center.x - grid.minX - cell / 2),
-            (1, 0, grid.maxX - center.x - cell / 2),
-            (0, -1, center.y - grid.minY - cell / 2),
-            (0, 1, grid.maxY - center.y - cell / 2),
+            (-1, 0, clearance.left),
+            (1, 0, clearance.right),
+            (0, -1, clearance.up),
+            (0, 1, clearance.down),
         ]
         ZStack {
             ForEach(0..<4, id: \.self) { index in

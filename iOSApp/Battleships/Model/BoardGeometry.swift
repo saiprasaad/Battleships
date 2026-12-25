@@ -38,6 +38,21 @@ struct BoardGeometry: Equatable, Sendable {
         rect(for: ship.origin).union(rect(for: ship.end))
     }
 
+    /// How far the grid runs beyond `coordinate`'s cell on each side. Counted in cells, so a cell on
+    /// an edge has exactly none: measured between the two edges instead, the same distance comes
+    /// out a rounding error below zero at most board sizes, and nothing can be drawn that long.
+    func clearance(around coordinate: Coordinate) -> (left: CGFloat, right: CGFloat, up: CGFloat, down: CGFloat) {
+        func cells(_ count: Int) -> CGFloat {
+            CGFloat(max(0, count)) * cell
+        }
+        return (
+            left: cells(coordinate.column),
+            right: cells(boardSize - 1 - coordinate.column),
+            up: cells(coordinate.row),
+            down: cells(boardSize - 1 - coordinate.row)
+        )
+    }
+
     /// The cell under `point`, if any.
     func coordinate(at point: CGPoint) -> Coordinate? {
         guard cell > 0 else { return nil }

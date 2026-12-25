@@ -383,6 +383,31 @@ struct SettingsAndLayoutTests {
         #expect(abs(rect.height - geometry.cell * 5) < 0.001)
         #expect(abs(rect.width - geometry.cell) < 0.001)
     }
+
+    @Test func aCellOnTheEdgeHasNoClearanceThatWay() {
+        // The targeting laser's dashes are as long as the way from the aimed cell to the board's
+        // edge, and SwiftUI refuses a frame even a rounding error below zero.
+        for side in [300.0, 343, 358, 369, 370, 402, 760, 1209] {
+            for size in [5, 10] {
+                let geometry = BoardGeometry(boardSize: size, side: side, showsLabels: true)
+                let last = size - 1
+                let corner = geometry.clearance(around: Coordinate(row: 0, column: last))
+                #expect(corner.up == 0)
+                #expect(corner.right == 0)
+                #expect(corner.left == geometry.cell * CGFloat(last))
+                #expect(corner.down == geometry.cell * CGFloat(last))
+                let opposite = geometry.clearance(around: Coordinate(row: last, column: 0))
+                #expect(opposite.down == 0)
+                #expect(opposite.left == 0)
+            }
+        }
+        // Between the edges it is what is left of the grid on each side of the cell.
+        let geometry = BoardGeometry(boardSize: 10, side: 330, showsLabels: true)
+        let d4 = geometry.clearance(around: Coordinate("D4")!)
+        #expect(abs(d4.left + d4.right + geometry.cell - geometry.gridSide) < 0.001)
+        #expect(abs(d4.up - geometry.cell * 3) < 0.001)
+        #expect(abs(d4.down - geometry.cell * 6) < 0.001)
+    }
 }
 
 @Suite("Sound effects")
