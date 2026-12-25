@@ -18,7 +18,8 @@ extension ScreenshotTests {
         let app = showcase.app
 
         // The player is searching; half a second into the strip nemo appears: Match Found, then
-        // BATTLE STATIONS, then the board goes live.
+        // BATTLE STATIONS, then the board goes live. Six seconds, because CI's simulator takes two
+        // and a half of them to build the battlefield before the first of those can be seen.
         let searching = BattleStripGame.make(status: .matchmaking, opponent: nil, turn: nil, moves: [], fleet: Rules.classic.randomFleet())
         let found: GameDetail = {
             var game = searching
@@ -28,7 +29,7 @@ extension ScreenshotTests {
             game.summary.updatedAt = Date()
             return game
         }()
-        try await filmstrip("battle-match-found", to: output, seconds: 3.6) {
+        try await filmstrip("battle-match-found", to: output, seconds: 6.0) {
             app.online.apply(searching)
             return (
                 AnyView(NavigationStack { BattleView(route: .online(searching.id), app: app) }.environment(app)),
