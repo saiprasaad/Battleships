@@ -720,7 +720,7 @@ struct FleetSheet: View {
                             .frame(maxWidth: 520)
                             .staggeredEntrance(index: 0, trigger: entrance, offset: 0, scale: 0.9, stagger: Timing.Stagger.block)
 
-                            ShipStatusList(perspective: perspective, pending: controller.telegraph.map { Set([$0.coordinate]) } ?? [])
+                            ShipStatusList(perspective: perspective, pending: controller.cellsAwaitingLanding(on: .home))
                                 .frame(maxWidth: 520)
                                 .entrance(entrance, step: 1)
                         }

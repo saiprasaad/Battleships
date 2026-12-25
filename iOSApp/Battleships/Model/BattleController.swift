@@ -1339,6 +1339,31 @@ final class BattleController {
         }
     }
 
+    /// The cells on `board` whose result is still a secret at `now`. On the enemy's waters: a shell
+    /// for them is in the air (held at the apex, or landing later). On the player's: the enemy's
+    /// shot there hasn't landed, whether it is the one being telegraphed or one still waiting its
+    /// turn (the rest of a catch-up replay, a reply that came while the player's own shell was in
+    /// the air). The boards draw no mark there, and the roster and the counters don't count it,
+    /// until it has.
+    func cellsAwaitingLanding(on board: BoardSide, at now: Date = Date()) -> Set<Coordinate> {
+        var cells = Set<Coordinate>()
+        for shell in shells where shell.board == board && shell.outcome != .misfire {
+            if let lands = shell.lands, lands <= now {
+                continue
+            }
+            cells.insert(shell.coordinate)
+        }
+        if board == .home {
+            if let telegraph, telegraph.lands > now {
+                cells.insert(telegraph.coordinate)
+            }
+            for landing in pendingLandings where !landing.isMine && landing.lands > now {
+                cells.insert(landing.move.target)
+            }
+        }
+        return cells
+    }
+
     /// One of the player's ships shows a fire: a shot that has landed struck it, and it is still
     /// afloat on screen (a hull whose last shell is in the air burns until that lands).
     private var isOwnFleetBurning: Bool {

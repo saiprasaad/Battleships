@@ -710,22 +710,3 @@ struct CellTargets: View {
         }
     }
 }
-
-private extension BattleController {
-    /// The cells on `board` whose result is still a secret at `now`: a shell for them is in the air
-    /// (held at the apex, or landing later), or the enemy's telegraphed shell hasn't landed yet. The
-    /// boards draw no mark there until it has.
-    func cellsAwaitingLanding(on board: BoardSide, at now: Date) -> Set<Coordinate> {
-        var cells = Set<Coordinate>()
-        for shell in shells where shell.board == board && shell.outcome != .misfire {
-            if let lands = shell.lands, lands <= now {
-                continue
-            }
-            cells.insert(shell.coordinate)
-        }
-        if board == .home, let telegraph, telegraph.lands > now {
-            cells.insert(telegraph.coordinate)
-        }
-        return cells
-    }
-}

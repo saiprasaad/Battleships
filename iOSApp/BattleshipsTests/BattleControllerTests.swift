@@ -1024,6 +1024,45 @@ struct BattleControllerTests {
         controller.viewDidDisappear()
     }
 
+    @Test func shotsStillToBeReplayedStayASecret() async throws {
+        let (app, _) = try makeSignedInTestApp()
+        let seen = SeenMoveCounts(defaults: try #require(UserDefaults(suiteName: "SeenMoves-\(UUID().uuidString)")))
+        let summary = makeSummary(status: .active, you: .one, turn: .one)
+        let fleet = Rules.classic.randomFleet()
+        let moves = [
+            Move(player: .one, target: Coordinate("A1")!, result: .miss),
+            Move(player: .two, target: Coordinate("B2")!, result: .miss),
+            Move(player: .one, target: Coordinate("C3")!, result: .miss),
+            Move(player: .two, target: Coordinate("D4")!, result: .miss),
+            Move(player: .one, target: Coordinate("E5")!, result: .miss),
+            Move(player: .two, target: Coordinate("F6")!, result: .miss),
+        ]
+        seen.mark(summary.id, count: 2)
+        app.online.apply(GameDetail(summary: summary, yourFleet: fleet, knownOpponentShips: [], moves: moves))
+
+        // Two of the opponent's shots are replayed, a minute apart.
+        let controller = BattleController(route: .online(summary.id), app: app)
+        controller.beats = .instant
+        controller.beats.catchUpStep = 60
+        controller.seenMoveCounts = seen
+        controller.viewDidAppear()
+        #expect(controller.isCatchingUp)
+        #expect(controller.telegraph?.coordinate == Coordinate("D4"))
+
+        // Neither shows on the board yet: not the one on its way, nor the one waiting its turn.
+        let d4 = try #require(Coordinate("D4"))
+        let f6 = try #require(Coordinate("F6"))
+        #expect(controller.cellsAwaitingLanding(on: .home) == [d4, f6])
+        #expect(controller.cellsAwaitingLanding(on: .home, at: Date().addingTimeInterval(90)) == [f6], "each shows from its own landing")
+        #expect(controller.cellsAwaitingLanding(on: .target).isEmpty)
+
+        controller.skipSequences()
+        #expect(!controller.isCatchingUp)
+        #expect(controller.cellsAwaitingLanding(on: .home).isEmpty)
+        #expect(controller.latestEnemyShot == f6)
+        controller.viewDidDisappear()
+    }
+
     @Test func seenMoveCountsOnlyEverGrow() throws {
         let defaults = try #require(UserDefaults(suiteName: "SeenMoves-\(UUID().uuidString)"))
         let seen = SeenMoveCounts(defaults: defaults)

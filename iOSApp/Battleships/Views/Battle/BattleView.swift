@@ -621,9 +621,9 @@ struct BattleView: View {
         Set(controller.shells.filter { $0.board == .target && $0.outcome != .misfire }.map(\.coordinate))
     }
 
-    /// The cell the enemy's shell is heading for: not a hit until it lands.
+    /// The cells the enemy's shells are heading for, telegraphed or still to be: not hits until they land.
     private var pendingHomeCells: Set<Coordinate> {
-        controller.telegraph.map { Set([$0.coordinate]) } ?? []
+        controller.cellsAwaitingLanding(on: .home)
     }
 
     /// The opponent's clock, once under a day (BAT-14).
