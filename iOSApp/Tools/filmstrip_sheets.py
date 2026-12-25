@@ -649,6 +649,28 @@ def busy_note(strips: list[Strip]) -> str | None:
     )
 
 
+def save_cards(cards: list[Card], folder: Path, path: Path, quality: int) -> None:
+    """One sheet of every card the video holds, in the video's order: what the recording caught of
+    the run at a glance, and the first thing to look at when a number does not read."""
+    cells: list[tuple[Image.Image, str, bool]] = []
+    for card in cards:
+        frame_path = folder / f"{(card.first + card.last) // 2 + 1:06d}.jpg"
+        if not frame_path.exists():
+            continue
+        with Image.open(frame_path) as frame:
+            small = frame.convert("RGB").resize((108, max(1, round(frame.height * 108 / frame.width))), Image.BOX)
+        number = "?" if card.number is None else str(card.number)
+        seconds = (card.last - card.first + 1) / RATE
+        cells.append((small, f"{card.first / RATE:.1f}s {'T' if card.is_title else 'E'}{number} {seconds:.1f}s", card.number is None))
+    if cells:
+        compose_sheet(
+            "Cards",
+            "every title (T) and end (E) card in the video, in its order: when the video shows it, the number read from it "
+            "(red: none) and how long it stays",
+            cells, 12, quality, path,
+        )
+
+
 def recorder_note(recorded: list[float], seconds: float) -> str:
     """What the recorder wrote, for the log: how many frames, and each second or more without one."""
     if len(recorded) < 2:
@@ -696,6 +718,7 @@ def cut_strips(args: argparse.Namespace, strips: list[Strip], output: Path) -> i
         )
         recorded = frame_times(ffmpeg, video)
         print(f"filmstrip_sheets: {recorder_note(recorded, count / RATE)}")
+        save_cards(cards, folder, output / "cards.jpg", args.quality)
         if numbered and any(strip.number is not None for strip in complete):
             placements = place_by_number(complete, cards, recorded)
         else:

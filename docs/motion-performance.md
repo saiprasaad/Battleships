@@ -188,6 +188,8 @@ uploads the result as the `review-sheets` artifact.
   not catch it.
 - `strips/<strip>-detail.jpg`: every frame (30 a second) of the first 1.1 s after the action,
   for the beats that are over in a few frames: a shell's flight, a hit-stop, a stamp.
+- `cards.jpg`: every title and end card the video holds, in the video's order, with the number
+  read from it, when it shows and for how long: what the recording caught of the run at a glance.
 - `screens/` and `screens.jpg`: the screenshots at half size, and all of them on one sheet.
 - `timeline.txt`: the timeline as the tests wrote it.
 
