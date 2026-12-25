@@ -112,27 +112,40 @@ its title card, its action, its end and its end card, and every stall of the mai
 watchdog saw while it played, relative to the action:
 
 ```
-battle-hit 2.6s card=1793291060.82 start=1793291061.53 state=0 scenes=1 code=19 timelines=0
-  battle-hit action=1793291063.78 end=1793291066.39 state=0 timelines=4 stalls=+0.02s:0.14s
+battle-hit 2.6s card=1793291060.82 start=1793291061.53 state=0 scenes=1 code=19 timelines=0 clocks=none
+  battle-hit action=1793291063.78 end=1793291066.39 state=0 timelines=4 clocks=Ocean:82,WaterView:67x2,Targeting:39 stalls=+0.02s:0.14s
   battle-hit endcard=1793291066.71
 ```
 
 `timelines` is the performance overlay's count (above): how many clocks are ticking, first with
-only the title card up, then as the strip ends. The first should be 0; anything else is animating
-off screen, and takes the main thread's time from every strip after it. The second is the
-screen's own, to hold against its budget. The tests run inside the app, so the app shows an empty
-window while it hosts them (`BattleshipsApp`): its own first screen is the welcome screen, whose
-ocean, radar and horizon would otherwise run under every strip.
+only the title card up, then as the strip ends, and `clocks` is where each of them was started,
+by file and line. The first count should be 0; anything else is animating off screen, and takes
+the main thread's time from every strip after it. The second is the screen's own, to hold against
+its budget.
 
-The video does not keep time with the clock, so nothing in it can be found by when it happened.
-Twice the recording has left out more than a minute in one piece: strips three to thirteen of one
-run, and the app's launch with the first four strips of the next. Both times everything after the
-gap sat that much earlier in the video than what came before it, and the video ran on after the
-last strip for a minute or more longer than the job did. So each strip's two cards carry its
-number (`code=` above), drawn as a row of black and white cells that a script reads back
-(`FilmstripCode` in the tests), and a strip is placed by its own cards alone. Each card's time is
-taken once the card has been handed to the display, since a card has come up more than 0.4 s
-after it was asked for.
+The tests run inside the app, so the app shows an empty window while it hosts them
+(`BattleshipsApp`). Its own first screen is the welcome screen, whose ocean, radar and horizon ran
+under every strip until then: the main thread was stalled for about four fifths of every strip,
+the plainest included (78% and 81% of the middle strip in two runs). Without it the figure was
+26%, the lobby's seven seconds and the strip of plain animations played without one stall, and
+the stalls that are left belong to the screen being shown, the battles most of all. The sheet
+tool prints the figure for each run.
+
+Every strip plays in one window that stays up from the first to the last. A window put up for
+each strip reached the display late: the card before it stayed on screen for up to a second and a
+half more, and six of twenty-seven title cards never showed at all, while everything swapped
+inside a window that was already up showed on time.
+
+The video cannot be trusted to keep time with the clock, so nothing in it is found by when it
+happened. Twice, when the recorder ran through the build as well, the recording left out more
+than a minute in one piece: strips three to thirteen of one run, and the app's launch with the
+first four strips of the next. Both times everything after the gap sat that much earlier in the
+video than what came before it, and the video ran on after the last strip for a minute or more
+longer than the job did. So each strip's two cards carry its number (`code=` above), drawn as a
+row of black and white cells that a script reads back (`FilmstripCode` in the tests), and a strip
+is placed by its own cards alone. Each card's time is taken once the card has been handed to the
+display. Where both of a strip's cards are in the video on time, they agree with the clock to a
+few hundredths of a second.
 
 A stall over 100 ms while a shot lands is worth a look; a stall during a strip's first frames is
 the screen being built. One still of each strip's final frame is saved as
