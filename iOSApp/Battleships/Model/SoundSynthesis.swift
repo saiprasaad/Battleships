@@ -853,16 +853,6 @@ enum SoundSynthesis {
         return samples.map { $0 * gain }
     }
 
-    static func fadeIn(_ samples: [Float], seconds: Double) -> [Float] {
-        let length = min(samples.count, frames(seconds))
-        guard length > 0 else { return samples }
-        var faded = samples
-        for index in 0..<length {
-            faded[index] *= Float(index) / Float(length)
-        }
-        return faded
-    }
-
     static func fadeOut(_ samples: [Float], seconds: Double) -> [Float] {
         let length = min(samples.count, frames(seconds))
         guard length > 0 else { return samples }

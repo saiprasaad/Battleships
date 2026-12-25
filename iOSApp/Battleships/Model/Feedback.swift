@@ -133,11 +133,6 @@ extension FeedbackPlayer {
     func rest() {}
     func setLoop(_ event: FeedbackEvent, isOn: Bool) {}
     func setAmbientScene(_ scene: AmbientScene) {}
-
-    /// The old on/off switch: the lobby's sea when on, silence when off.
-    func setAmbience(_ isOn: Bool) {
-        setAmbientScene(isOn ? .lobby : .none)
-    }
 }
 
 /// Plays each event on several players, e.g. haptics and sound.

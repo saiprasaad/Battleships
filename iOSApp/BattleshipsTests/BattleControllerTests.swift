@@ -46,7 +46,7 @@ private func makeSoloBattle(
     let match = try app.solo.start(mode: mode, difficulty: difficulty, fleet: mode.rules.randomFleet())
     let controller = BattleController(route: .solo(match.id), app: app)
     controller.beats = .instant
-    controller.impactDuration = .seconds(60)
+    controller.beats.impactLinger = 60
     controller.computerPause = computerPause
     return (app, feedback, match, controller)
 }
@@ -73,7 +73,7 @@ struct BattleControllerTests {
         // Everything lands at once, and splashes and flames (which normally fade after a second) stay
         // so they can be checked.
         controller.beats = .instant
-        controller.impactDuration = .seconds(60)
+        controller.beats.impactLinger = 60
         controller.computerPause = 0...0
         await controller.load()
 
@@ -100,8 +100,8 @@ struct BattleControllerTests {
         #expect(controller.isMyTurn)
         #expect(feedback.events.contains(.fire))
         #expect(feedback.events.contains(.incoming), "the computer's guns are heard")
-        #expect(controller.effects.contains { $0.board == .target && $0.coordinate == target })
-        #expect(controller.effects.contains { $0.board == .home })
+        #expect(controller.impacts.contains { $0.board == .target && $0.coordinate == target })
+        #expect(controller.impacts.contains { $0.board == .home })
         #expect(controller.announcement != nil, "the computer's shot is announced")
     }
 
@@ -181,7 +181,7 @@ struct BattleControllerTests {
         let reopened = BattleController(route: .solo(match.id), app: app)
         await reopened.load()
         #expect(reopened.phase == .finished)
-        #expect(reopened.effects.isEmpty)
+        #expect(reopened.impacts.isEmpty)
         #expect(feedback.events.filter { $0 == .defeat }.count == 1, "the defeat isn't replayed")
         #expect(!reopened.showsOutcome)
     }
@@ -592,7 +592,7 @@ struct BattleControllerTests {
         controller.beats = .instant
         controller.beats.finaleCard = 0.3
         controller.beats.sinking = 60
-        controller.impactDuration = .seconds(60)
+        controller.beats.impactLinger = 60
         controller.seenMoveCounts = SeenMoveCounts(defaults: try #require(UserDefaults(suiteName: "SeenMoves-\(UUID().uuidString)")))
         controller.viewDidAppear()
         #expect(controller.isMyTurn)
@@ -769,7 +769,7 @@ struct BattleControllerTests {
         // The first look only takes note of the history.
         let before = BattleController(route: .online(summary.id), app: app)
         before.beats = .instant
-        before.impactDuration = .seconds(60)
+        before.beats.impactLinger = 60
         before.seenMoveCounts = seen
         before.viewDidAppear()
         #expect(before.impacts.isEmpty)
@@ -788,7 +788,7 @@ struct BattleControllerTests {
 
         let returning = BattleController(route: .online(summary.id), app: app)
         returning.beats = .instant
-        returning.impactDuration = .seconds(60)
+        returning.beats.impactLinger = 60
         returning.seenMoveCounts = seen
         returning.viewDidAppear()
         try await eventually { !returning.isCatchingUp }
@@ -807,7 +807,7 @@ struct BattleControllerTests {
         // Nothing is left to replay.
         let again = BattleController(route: .online(summary.id), app: app)
         again.beats = .instant
-        again.impactDuration = .seconds(60)
+        again.beats.impactLinger = 60
         again.seenMoveCounts = seen
         again.viewDidAppear()
         #expect(again.impacts.isEmpty)
@@ -827,7 +827,7 @@ struct BattleControllerTests {
         app.online.apply(GameDetail(summary: summary, yourFleet: fleet, knownOpponentShips: [], moves: moves))
         let controller = BattleController(route: .online(summary.id), app: app)
         controller.beats = .instant
-        controller.impactDuration = .seconds(60)
+        controller.beats.impactLinger = 60
         controller.seenMoveCounts = SeenMoveCounts(defaults: try #require(UserDefaults(suiteName: "SeenMoves-\(UUID().uuidString)")))
         controller.viewDidAppear()
         #expect(feedback.loops.isEmpty, "nothing burns yet")
@@ -885,7 +885,7 @@ struct BattleControllerTests {
         let controller = BattleController(route: .online(summary.id), app: app)
         controller.beats = .instant
         controller.beats.whistle = 60
-        controller.impactDuration = .seconds(60)
+        controller.beats.impactLinger = 60
         controller.seenMoveCounts = SeenMoveCounts(defaults: try #require(UserDefaults(suiteName: "SeenMoves-\(UUID().uuidString)")))
 
         // A game resumed with a ship already on fire crackles from the first look.

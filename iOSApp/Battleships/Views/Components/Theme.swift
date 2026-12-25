@@ -48,20 +48,6 @@ enum Theme {
 }
 
 extension View {
-    /// A floating surface for controls over the battle: Liquid Glass on iOS 26, a material before.
-    @ViewBuilder
-    func floatingSurface(cornerRadius: CGFloat = 22) -> some View {
-        #if compiler(>=6.2)
-        if #available(iOS 26.0, *) {
-            glassEffect(.regular, in: .rect(cornerRadius: cornerRadius))
-        } else {
-            background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
-        }
-        #else
-        background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
-        #endif
-    }
-
     /// The style for a screen's main action: Liquid Glass on iOS 26, a capsule with depth and recoil
     /// (`DepthButtonStyle`, filled with the view's tint) before.
     @ViewBuilder

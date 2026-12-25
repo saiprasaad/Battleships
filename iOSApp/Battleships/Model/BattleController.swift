@@ -76,23 +76,6 @@ struct Finale: Equatable, Sendable {
     let didWin: Bool
 }
 
-/// An `Impact` as the boards drew it before `impacts` existed. Kept until every view reads `impacts`.
-struct ImpactEffect: Identifiable, Equatable, Sendable {
-    typealias Board = BoardSide
-
-    let id: UUID
-    let board: BoardSide
-    let coordinate: Coordinate
-    let isHit: Bool
-
-    init(_ impact: Impact) {
-        id = impact.id
-        board = impact.board
-        coordinate = impact.coordinate
-        isHit = impact.isHit
-    }
-}
-
 /// How long each beat of the shot loop takes, in seconds. The defaults are the `Timing` tokens; tests
 /// set `.instant` so that everything lands at once.
 struct Beats: Sendable {
@@ -380,7 +363,7 @@ final class BattleController {
 
     /// Shells in the air.
     private(set) var shells: [ShellFlight] = []
-    /// Shells that have landed, kept for `impactDuration`.
+    /// Shells that have landed, kept for `beats.impactLinger`.
     private(set) var impacts: [Impact] = []
     /// The enemy's shell on its way to the home board.
     private(set) var telegraph: Telegraph?
@@ -410,11 +393,6 @@ final class BattleController {
     /// Whose turn the HUD shows, which changes at the landing beats, not when the engine applies a
     /// move: the player's landing hands the turn over, the enemy's landing hands it back.
     private(set) var displayedTurn: Player?
-
-    /// `impacts` as the boards drew them before `impacts` existed.
-    var effects: [ImpactEffect] {
-        impacts.map(ImpactEffect.init)
-    }
 
     @ObservationIgnored private let app: AppModel
     @ObservationIgnored private var seenMoveCount: Int?
@@ -449,12 +427,6 @@ final class BattleController {
     @ObservationIgnored var computerPause: ClosedRange<Int> = 650...1100
     /// Where the counts of moves seen per online game are kept. Tests give each app its own.
     @ObservationIgnored var seenMoveCounts = SeenMoveCounts(defaults: .standard)
-
-    /// How long a shell's splash or flame stays on the board: `beats.impactLinger` as a `Duration`.
-    var impactDuration: Duration {
-        get { .seconds(beats.impactLinger) }
-        set { beats.impactLinger = Self.seconds(newValue) }
-    }
 
     init(route: GameRoute, app: AppModel) {
         self.route = route
@@ -1544,10 +1516,5 @@ final class BattleController {
         case .hit: .hit
         case .sunk: .sunk
         }
-    }
-
-    private static func seconds(_ duration: Duration) -> TimeInterval {
-        let parts = duration.components
-        return TimeInterval(parts.seconds) + TimeInterval(parts.attoseconds) / 1e18
     }
 }

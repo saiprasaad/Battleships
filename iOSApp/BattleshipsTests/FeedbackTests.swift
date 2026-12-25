@@ -500,13 +500,6 @@ struct FeedbackPlayerTests {
         #expect(rumble.events.isEmpty)
     }
 
-    @Test func theOldSwitchMapsToScenes() {
-        let stage = StageRecorder()
-        stage.setAmbience(true)
-        stage.setAmbience(false)
-        #expect(stage.scenes == [.lobby, .none])
-    }
-
     @Test func theDefaultVariationIsPlain() {
         let plain = FeedbackVariation.default
         #expect(plain == FeedbackVariation())
