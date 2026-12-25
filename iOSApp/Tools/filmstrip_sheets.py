@@ -6,7 +6,9 @@ title card and a green end card and write `filmstrips/timeline.txt`: when each c
 the action ran and when the strip ended (Unix time), and every stall of the main thread meanwhile.
 This script finds the title cards in the video, lines each strip up on its own card, and lays the
 strip's frames out on a sheet with their times relative to the action, so a sequence can be read at
-a glance instead of scrubbing a video:
+a glance instead of scrubbing a video. The recorder has been seen to miss a minute and a half of
+strips outright; a strip with neither of its cards in the video is marked NOT IN THE RECORDING
+rather than shown as whatever the video holds at that time:
 
     review/strips/<name>.jpg          the whole strip, up to --frames frames
     review/strips/<name>-detail.jpg   every frame of the first --detail-seconds after the action
@@ -56,6 +58,10 @@ RATE = 30
 # very beginning if they are not found there.
 EARLY_START = 5.0
 LATE_START = 150.0
+# A strip's end card goes up once its last frame has been saved as a still, which takes CI's
+# simulator up to a second: it is looked for from a little before the strip's end to this long after.
+END_CARD_EARLY = 0.5
+END_CARD_LATE = 2.5
 
 
 @dataclass
@@ -191,31 +197,50 @@ def extract_frames(
     return len(list(folder.glob("*.jpg")))
 
 
-def is_title_card(image: Image.Image) -> bool:
-    """Whether a frame is the magenta title card: two bands clear of its title are magenta."""
+def _is_card(image: Image.Image, is_colour) -> bool:
+    """Whether a frame is a card: two bands clear of its title are both the card's colour."""
     width, height = image.size
     for top, bottom in ((0.12, 0.30), (0.70, 0.88)):
         band = image.crop((int(width * 0.2), int(height * top), int(width * 0.8), int(height * bottom)))
         red, green, blue = band.resize((1, 1), Image.BOX).getpixel((0, 0))[:3]
-        if not (red > 170 and blue > 170 and green < 100):
+        if not is_colour(red, green, blue):
             return False
     return True
 
 
-def card_onsets(folder: Path, count: int) -> list[int]:
-    """The frames (0-based) on which a title card appears after at least five frames without one."""
-    onsets: list[int] = []
-    clear = 5
+def is_title_card(image: Image.Image) -> bool:
+    """Whether a frame is the magenta card a strip begins with."""
+    return _is_card(image, lambda red, green, blue: red > 170 and blue > 170 and green < 100)
+
+
+def is_end_card(image: Image.Image) -> bool:
+    """Whether a frame is the green card a strip ends with."""
+    return _is_card(image, lambda red, green, blue: green > 170 and red < 100 and blue < 100)
+
+
+def card_onsets(folder: Path, count: int) -> tuple[list[int], list[int]]:
+    """The frames (0-based) on which a title card appears after at least five frames without one,
+    and the same for end cards."""
+    titles: list[int] = []
+    ends: list[int] = []
+    clear_of_title = clear_of_end = 5
     for index in range(count):
         with Image.open(folder / f"{index + 1:06d}.jpg") as frame:
-            magenta = is_title_card(frame.convert("RGB"))
-        if magenta:
-            if clear >= 5:
-                onsets.append(index)
-            clear = 0
+            frame = frame.convert("RGB")
+            is_title, is_end = is_title_card(frame), is_end_card(frame)
+        if is_title:
+            if clear_of_title >= 5:
+                titles.append(index)
+            clear_of_title = 0
         else:
-            clear += 1
-    return onsets
+            clear_of_title += 1
+        if is_end:
+            if clear_of_end >= 5:
+                ends.append(index)
+            clear_of_end = 0
+        else:
+            clear_of_end += 1
+    return titles, ends
 
 
 def align(strips: list[Strip], onsets: list[float], earliest: float | None) -> tuple[float | None, dict[str, float], int]:
@@ -278,8 +303,10 @@ def compose_sheet(
     columns: int,
     quality: int,
     path: Path,
+    alarming: bool = False,
 ) -> None:
-    """Lays `cells` (image, label, whether to flag it) out in rows under a title and saves a JPEG."""
+    """Lays `cells` (image, label, whether to flag it) out in rows under a title and saves a JPEG.
+    An `alarming` sheet has its title in the flag's colour: its frames are not to be trusted."""
     if not cells:
         return
     cell_width = max(image.width for image, _, _ in cells)
@@ -295,7 +322,7 @@ def compose_sheet(
         PAPER,
     )
     draw = ImageDraw.Draw(sheet)
-    draw.text((gap, 6), title, font=title_font, fill=INK)
+    draw.text((gap, 6), title, font=title_font, fill=ALARM if alarming else INK)
     draw.text((gap, 29), subtitle, font=label_font, fill=DIM)
     for index, (image, label, flagged) in enumerate(cells):
         x = gap + (index % columns) * (cell_width + gap)
@@ -352,7 +379,8 @@ def cut_strips(args: argparse.Namespace, strips: list[Strip], output: Path) -> i
     with tempfile.TemporaryDirectory(prefix="filmstrips-") as scratch:
         folder = Path(scratch)
         count = extract_frames(ffmpeg, video, begin, length, width, height, folder)
-        onsets = [begin + index / RATE for index in card_onsets(folder, count)]
+        titles, ends = card_onsets(folder, count)
+        onsets = [begin + index / RATE for index in titles]
         shared, own, agreeing = align(complete, onsets, earliest)
         if shared is None and begin > 0:
             # The recorder started later still: look from the video's first frame.
@@ -365,7 +393,8 @@ def cut_strips(args: argparse.Namespace, strips: list[Strip], output: Path) -> i
             length = length + begin if length is not None else None
             begin = 0.0
             count = extract_frames(ffmpeg, video, begin, length, width, height, folder)
-            onsets = [index / RATE for index in card_onsets(folder, count)]
+            titles, ends = card_onsets(folder, count)
+            onsets = [index / RATE for index in titles]
             shared, own, agreeing = align(complete, onsets, earliest)
         if count == 0:
             print("filmstrip_sheets: ffmpeg wrote no frames; no strips cut", file=sys.stderr)
@@ -393,10 +422,28 @@ def cut_strips(args: argparse.Namespace, strips: list[Strip], output: Path) -> i
             with Image.open(path) as frame:
                 return frame.convert("RGB")
 
+        end_onsets = [begin + index / RATE for index in ends]
+        missing: list[str] = []
         for strip in complete:
             assert strip.action is not None and strip.end is not None
             offset = own.get(strip.name, shared)
-            lined_up = "lined up on its own card" if strip.name in own else "its card was not found: lined up on the others"
+            is_there = True
+            if strip.name in own:
+                lined_up = "lined up on its own card"
+            else:
+                # Without its title card a strip is placed by the others'. If its end card isn't
+                # where that puts it either, the recorder missed the strip and the video holds
+                # something else at that time: the sheet says so rather than pass for the strip.
+                expected = strip.end - shared
+                is_there = any(-END_CARD_EARLY <= onset - expected <= END_CARD_LATE for onset in end_onsets)
+                lined_up = (
+                    "its title card was not found: lined up on the others"
+                    if is_there
+                    else "neither its title card nor its end card is where the timeline puts them: these frames are of something else"
+                )
+                if not is_there:
+                    missing.append(strip.name)
+            title = strip.name if is_there else f"{strip.name}: NOT IN THE RECORDING"
             # From just before the action (or from the view's first frame) to just after the end.
             first = max(strip.start if strip.start is not None else strip.action, strip.action - args.lead)
             last = strip.end + 0.1
@@ -412,7 +459,10 @@ def cut_strips(args: argparse.Namespace, strips: list[Strip], output: Path) -> i
             subtitle = f"{strip.seconds:g} s, every {step / RATE * 1000:.0f} ms, times from the action; {stall_note(strip)}; {lined_up}"
             if strip.notes:
                 subtitle += f"; {strip.notes}"
-            compose_sheet(strip.name, subtitle, cells, args.columns, args.quality, output / "strips" / f"{strip.name}.jpg")
+            compose_sheet(
+                title, subtitle, cells, args.columns, args.quality, output / "strips" / f"{strip.name}.jpg",
+                alarming=not is_there,
+            )
             written += 1 if cells else 0
 
             detail: list[tuple[Image.Image, str, bool]] = []
@@ -425,11 +475,18 @@ def cut_strips(args: argparse.Namespace, strips: list[Strip], output: Path) -> i
                     relative = unix - strip.action
                     detail.append((frame, f"{relative:+.2f}", in_stall(strip, relative)))
             compose_sheet(
-                f"{strip.name}: the first {args.detail_seconds:g} s, every frame",
+                f"{title}: the first {args.detail_seconds:g} s, every frame",
                 f"{RATE} frames a second, times from the action; {stall_note(strip)}",
                 detail, args.columns + 2, args.quality, output / "strips" / f"{strip.name}-detail.jpg",
+                alarming=not is_there,
             )
             print(f"  {strip.name}: {len(cells)} frames, {stall_note(strip)}; {lined_up}")
+        if missing:
+            print(
+                f"filmstrip_sheets: {len(missing)} of {len(complete)} strips are NOT IN THE RECORDING "
+                f"(their sheets are marked): {', '.join(missing)}",
+                file=sys.stderr,
+            )
     return written
 
 

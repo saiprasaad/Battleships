@@ -176,9 +176,13 @@ The script finds the title cards in the video and takes the start time that puts
 on the timeline's (it looks for them from where they would be had the recorder started up to two
 and a half minutes late, and through the whole video if they are not there). Each strip is then
 lined up on its own card, so a late or dropped frame elsewhere in the recording doesn't shift it; a
-strip whose card the recorder missed is lined up on the others and says so in its caption. The
-step's output in the job log says when the video began and lists every strip with its stalls, which
-is the quickest place to look after a run.
+strip whose title card the recorder missed is lined up on the others and says so in its caption.
+The recorder has also missed whole stretches (once the first thirteen strips of a run, a minute
+and a half without a frame), and then the video holds something else where a strip should be. A
+strip with neither its title card nor its end card where the timeline puts them is titled NOT IN
+THE RECORDING in red, and the step's output names every such strip. That output, in the job log,
+also says when the video began and lists every strip with its stalls, which is the quickest place
+to look after a run.
 
 To cut a recording yourself, download `motion-video` and `screenshots`, then:
 
