@@ -50,12 +50,15 @@ struct ScreenshotTests {
         try await capture(
             ZStack {
                 OceanBackdrop()
+                // The landed card: the ceremony would be caught part-way, its numbers still rolling.
                 GameOverOverlay(
-                    didWin: true,
-                    reason: .fleetDestroyed,
-                    opponentName: "ahab",
-                    stats: ShotStats(shotsFired: 41, hits: 17),
-                    celebrates: true,
+                    summary: GameOverSummary(
+                        didWin: true,
+                        reason: .fleetDestroyed,
+                        opponentName: "ahab",
+                        stats: ShotStats(shotsFired: 41, hits: 17)
+                    ),
+                    presentation: .recap,
                     onRematch: {},
                     onClose: {}
                 )
@@ -82,11 +85,13 @@ struct ScreenshotTests {
             ZStack {
                 OceanBackdrop()
                 GameOverOverlay(
-                    didWin: false,
-                    reason: .fleetDestroyed,
-                    opponentName: "Computer (Admiral)",
-                    stats: ShotStats(shotsFired: 52, hits: 14),
-                    celebrates: false,
+                    summary: GameOverSummary(
+                        didWin: false,
+                        reason: .fleetDestroyed,
+                        opponentName: "Computer (Admiral)",
+                        stats: ShotStats(shotsFired: 52, hits: 14)
+                    ),
+                    presentation: .recap,
                     onRematch: {},
                     onClose: {}
                 )

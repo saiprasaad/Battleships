@@ -47,11 +47,6 @@ struct GameOverSummary: Equatable, Sendable {
         ratingBefore.map { $0 + (ratingDelta ?? 0) }
     }
 
-    /// Online games show the RATING tile.
-    var showsRating: Bool {
-        ratingBefore != nil
-    }
-
     /// The solo winning run worth a chip: two wins or more, on a win.
     var winningRun: Int? {
         guard didWin, let soloStreak, soloStreak >= 2 else { return nil }
@@ -80,8 +75,6 @@ enum GameOverPresentation: Equatable, Sendable {
 struct GameOverOverlay: View {
     let summary: GameOverSummary
     let presentation: GameOverPresentation
-    /// Fireworks may fly (the old call sites' flag; the motion policy has the final say).
-    let celebrates: Bool
     let onRematch: @MainActor () -> Void
     let onClose: @MainActor () -> Void
 
@@ -104,24 +97,6 @@ struct GameOverOverlay: View {
     ) {
         self.summary = summary
         self.presentation = presentation
-        celebrates = true
-        self.onRematch = onRematch
-        self.onClose = onClose
-    }
-
-    /// The original call: builds a summary without rating news and plays the ceremony.
-    init(
-        didWin: Bool,
-        reason: Outcome.Reason?,
-        opponentName: String,
-        stats: ShotStats,
-        celebrates: Bool,
-        onRematch: @escaping @MainActor () -> Void,
-        onClose: @escaping @MainActor () -> Void
-    ) {
-        summary = GameOverSummary(didWin: didWin, reason: reason, opponentName: opponentName, stats: stats)
-        presentation = .ceremony
-        self.celebrates = celebrates
         self.onRematch = onRematch
         self.onClose = onClose
     }
@@ -273,7 +248,7 @@ struct GameOverOverlay: View {
                         .offset(y: -170)
                         .opacity(frame.progress("sunburst"))
                 }
-            if isLive, celebrates, policy.allowsParticles {
+            if isLive, policy.allowsParticles {
                 FireworksView(seed: fireworksSeed, isSparse: frame.hasEnded("fireworks")) { pan in
                     app?.feedback.play(.firework, variation: FeedbackVariation(pan: pan))
                 }
