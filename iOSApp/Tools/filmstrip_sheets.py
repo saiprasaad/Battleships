@@ -358,29 +358,65 @@ class Placement:
     leaves: float | None = None   # the offset its last card gives
 
 
-def place_by_number(strips: list[Strip], cards: list[Card], recorded: list[float]) -> dict[str, Placement]:
+def place_by_number(strips: list[Strip], cards: list[Card], recorded: list[float], lead: float = 0.3) -> dict[str, Placement]:
     """Places each strip by the cards that carry its number: the title card says where it begins,
-    and the end card whether the video holds as much time between the two as the clock did.
-    `recorded` is when the recorder wrote each of its frames (`extract_frames`)."""
+    and the end card whether the video holds as much time between the two as the clock did. Where
+    it does not, the end cards of the strips on either side say which card to believe: a card can
+    reach the recording a second late without the recording having lost or gained any time.
+    `recorded` is when the recorder wrote each of its frames (`extract_frames`), and `lead` how
+    long before its action a strip's sheet begins."""
     titles: dict[int, Card] = {}
     ends: dict[int, Card] = {}
     for card in cards:
         if card.number is not None:
             (titles if card.is_title else ends).setdefault(card.number, card)
-    placements: dict[str, Placement] = {}
+    # What each card says the Unix time of the video's time zero is.
+    anchors: list[tuple[float | None, float | None]] = []
     for strip in strips:
         title = titles.get(strip.number) if strip.number is not None else None
         end = ends.get(strip.number) if strip.number is not None else None
-        by_title = strip.card - title.first / RATE if title is not None and strip.card is not None else None
-        by_end = strip.end_card - end.first / RATE if end is not None and strip.end_card is not None else None
+        anchors.append((
+            strip.card - title.first / RATE if title is not None and strip.card is not None else None,
+            strip.end_card - end.first / RATE if end is not None and strip.end_card is not None else None,
+        ))
+
+    def agrees(index: int, offset: float) -> bool:
+        """Whether the end card of the strip at `index` puts the video's time zero where `offset` does."""
+        other = anchors[index][1] if 0 <= index < len(anchors) else None
+        return other is not None and abs(other - offset) <= CARD_TOLERANCE
+
+    def late_title(strip: Strip, apart: float, by_end: float) -> Placement:
+        """The title card reached the recording `apart` seconds after it went up, and the video
+        kept time: the strip is where its end card says, less whatever the old picture covered."""
+        up = strip.start - strip.card if strip.start is not None and strip.card is not None else 0.0
+        hidden = max(0.0, apart - up)
+        how = f"its title card reached the recording {apart:.1f} s late: lined up on its end card"
+        verdict = ""
+        if hidden > 1 / RATE:
+            how += f", and for the first {hidden:.1f} s of the view the recording still shows what was up before"
+            if strip.start is not None and strip.action is not None and strip.start + hidden > max(strip.start, strip.action - lead) + 1 / RATE:
+                verdict = "BEGINS LATE IN THE RECORDING"
+        return Placement(by_end, how, verdict, enters=by_end, leaves=by_end)
+
+    placements: dict[str, Placement] = {}
+    for index, strip in enumerate(strips):
+        title = titles.get(strip.number) if strip.number is not None else None
+        end = ends.get(strip.number) if strip.number is not None else None
+        by_title, by_end = anchors[index]
         if title is not None and end is not None and by_title is not None and by_end is not None:
             # How much more time passed between the cards on the clock than in the video.
             apart = by_end - by_title
-            # How much less of the title card the video holds than the time the card was up.
-            short = (strip.start - strip.card) - (title.last - title.first + 1) / RATE if strip.start is not None else 0.0
+            # How much of the title card the video holds, and how much less that is than the time
+            # the card was up.
+            held = (title.last - title.first + 1) / RATE
+            short = (strip.start - strip.card) - held if strip.start is not None else 0.0
             if abs(apart) <= CARD_TOLERANCE:
                 placement = Placement(by_title, f"found by its own cards, which agree to {abs(apart):.2f} s")
-            elif apart > 0 and short > 2 / RATE and abs(apart - short) <= CARD_TOLERANCE:
+            elif apart > 0 and agrees(index - 1, by_end):
+                # From the end card before to this one the video kept time, so it is the title card
+                # that is out: it reached the recording late.
+                placement = late_title(strip, apart, by_end)
+            elif apart > 0 and short > 2 / RATE and abs(apart - short) <= CARD_TOLERANCE and not agrees(index - 1, by_title):
                 # The time missing between the cards is missing from the title card itself, so
                 # everything after that card is where the end card says.
                 placement = Placement(
@@ -388,6 +424,11 @@ def place_by_number(strips: list[Strip], cards: list[Card], recorded: list[float
                     f"its title card is {short:.1f} s short in the recording (it came up late, or the recording "
                     "skipped inside it): lined up on its end card",
                 )
+            elif apart > 0 and held <= 0.1 and not agrees(index - 1, by_title):
+                # All but nothing of the title card, and no card before to say the video kept time
+                # up to it: whether the card was late or the recording skipped from it, what
+                # follows is where the end card says.
+                placement = late_title(strip, apart, by_end)
             elif apart > 0:
                 placement = Placement(
                     by_title,
@@ -395,6 +436,10 @@ def place_by_number(strips: list[Strip], cards: list[Card], recorded: list[float
                     f"so what follows the skip happened {apart:.1f} s later than its label says",
                     f"THE RECORDING SKIPS {apart:.1f} s",
                 )
+            elif agrees(index + 1, by_title) and not agrees(index + 1, by_end):
+                # The strip after is where the title card says: the video kept time, and the end
+                # card reached it late.
+                placement = Placement(by_title, f"found by its title card; its end card reached the recording {-apart:.1f} s late")
             elif longest_gap(recorded, title.first / RATE, end.first / RATE) >= -apart - CARD_TOLERANCE:
                 placement = Placement(
                     by_title,
@@ -422,12 +467,13 @@ def place_by_number(strips: list[Strip], cards: list[Card], recorded: list[float
             )
         else:
             placement = Placement(None, "neither of its cards is in the recording", "NOT IN THE RECORDING")
-        if placement.verdict:
-            # Each card for its own side of whatever the recording did between them.
-            placement.enters = by_title if by_title is not None else by_end
-            placement.leaves = by_end if by_end is not None else by_title
-        else:
-            placement.enters = placement.leaves = placement.offset
+        if placement.enters is None and placement.leaves is None:
+            if placement.verdict:
+                # Each card for its own side of whatever the recording did between them.
+                placement.enters = by_title if by_title is not None else by_end
+                placement.leaves = by_end if by_end is not None else by_title
+            else:
+                placement.enters = placement.leaves = placement.offset
         placements[strip.name] = placement
     # A strip past the last number a card can carry goes by the strip before it, or the one after.
     for index, strip in enumerate(strips):
@@ -714,7 +760,7 @@ def cut_strips(args: argparse.Namespace, strips: list[Strip], output: Path) -> i
         print(f"filmstrip_sheets: {recorder_note(recorded, count / RATE)}")
         save_cards(cards, folder, output / "cards.jpg", args.quality)
         if numbered and any(strip.number is not None for strip in complete):
-            placements = place_by_number(complete, cards, recorded)
+            placements = place_by_number(complete, cards, recorded, args.lead)
         else:
             recording_start: float | None = None
             if args.recording_start and Path(args.recording_start).exists():
