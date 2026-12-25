@@ -183,6 +183,44 @@ jobs:
           name: screenshots
           path: build/screenshots
           if-no-files-found: ignore
+      # One contact sheet per filmstrip, cut from the recording by its title cards and labelled with
+      # each frame's time from the strip's action, plus the screenshots at a size to leaf through.
+      # The step's own output lists every strip with the main-thread stalls its timeline recorded.
+      # It never fails the job: the tests have already said whether the app works.
+      - name: Cut the recording into review sheets
+        if: always()
+        continue-on-error: true
+        run: |
+          # The runner's own Python first; Xcode's if Pillow has no wheel for it yet.
+          for python in python3 /usr/bin/python3; do
+            rm -rf build/sheets-venv
+            if "$python" -m venv build/sheets-venv \
+              && build/sheets-venv/bin/pip install --quiet --disable-pip-version-check --only-binary :all: pillow imageio-ffmpeg; then
+              break
+            fi
+          done
+          build/sheets-venv/bin/python iOSApp/Tools/filmstrip_sheets.py \
+            --video build/motion.mp4 \
+            --recording-start build/recording-start.txt \
+            --screenshots build/screenshots \
+            --output build/review
+      - name: Upload the review sheets
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: review-sheets
+          path: build/review
+          if-no-files-found: ignore
+      # Claude Code sessions on the web push to claude/* branches and can read a job's log but not
+      # download its artifacts, so on those branches the sheets also go through the log, base64
+      # between markers; `filmstrip_sheets.py --from-log` turns the log back into the files.
+      - name: Print the review sheets into the log (claude/* branches)
+        if: always() && startsWith(github.ref_name, 'claude/')
+        continue-on-error: true
+        run: |
+          if [ -d build/review ]; then
+            python3 iOSApp/Tools/filmstrip_sheets.py --print-log build/review
+          fi
       - name: Upload test results
         if: failure()
         uses: actions/upload-artifact@v4

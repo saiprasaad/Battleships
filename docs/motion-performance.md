@@ -120,3 +120,33 @@ frames can be lined up with its timeline to within a frame. A stall over 100 ms 
 lands is worth a look; a stall during a strip's first frames is the screen being built. One still of
 each strip's final frame is saved as `filmstrips/<strip>/final.jpg`. The acceptance criteria for
 each sequence are in the design spec.
+
+### The review sheets
+
+Nobody has to scrub the video: the job cuts it up with `iOSApp/Tools/filmstrip_sheets.py` and
+uploads the result as the `review-sheets` artifact.
+
+- `strips/<strip>.jpg`: the whole strip on one contact sheet, each frame labelled with its time
+  from the strip's action. A label is red where the timeline recorded a main-thread stall, so a
+  frozen frame can be told from a slow animation.
+- `strips/<strip>-detail.jpg`: every frame (30 a second) of the first 1.1 s after the action,
+  for the beats that are over in a few frames: a shell's flight, a hit-stop, a stamp.
+- `screens/` and `screens.jpg`: the screenshots at half size, and all of them on one sheet.
+- `timeline.txt`: the timeline as the tests wrote it.
+
+The script finds each strip by its magenta title card and lines it up on that card, so a late or
+dropped frame elsewhere in the recording doesn't shift it; a strip whose card the recorder missed
+is lined up on the others and says so in its caption. The step's output in the job log lists every
+strip with its stalls, which is the quickest place to look after a run.
+
+To cut a recording yourself, download `motion-video` and `screenshots`, then:
+
+```sh
+pip install pillow imageio-ffmpeg
+python3 iOSApp/Tools/filmstrip_sheets.py --video motion.mp4 --recording-start recording-start.txt \
+  --screenshots screenshots --output review
+```
+
+On `claude/*` branches the job also prints the sheets into its log, base64 between markers,
+because a Claude Code session on the web can read a job's log but not download its artifacts.
+`filmstrip_sheets.py --from-log job.log --output review` turns such a log back into the files.

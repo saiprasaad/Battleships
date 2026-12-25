@@ -218,7 +218,7 @@ xcodebuild test -project iOSApp/Battleships.xcodeproj -scheme Battleships \
   -destination 'platform=iOS Simulator,name=iPhone 17'
 ```
 
-GitHub Actions runs all of this on every push (`.github/workflows/ci.yml`): the shared package and server tests on Linux and macOS, the server tests again on Postgres 16, the app's build and unit tests on an iOS simulator, and a Docker build of the server with a smoke test. The app job also renders the main screens to PNGs (`BattleshipsTests/ScreenshotTests.swift`) and uploads them as the `screenshots` artifact.
+GitHub Actions runs all of this on every push (`.github/workflows/ci.yml`): the shared package and server tests on Linux and macOS, the server tests again on Postgres 16, the app's build and unit tests on an iOS simulator, and a Docker build of the server with a smoke test. The app job also renders the main screens to PNGs (`BattleshipsTests/ScreenshotTests.swift`) and uploads them as the `screenshots` artifact, records the simulator while the animations play, and cuts that recording into one contact sheet per animation (the `review-sheets` artifact; see [docs/motion-performance.md](docs/motion-performance.md#verifying-motion-in-ci)).
 
 How the code is organised:
 
