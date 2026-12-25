@@ -56,10 +56,15 @@ struct FireworksView: View {
     @State private var isOver = false
     @Environment(\.motionPolicy) private var policy
 
+    /// From the sky's start until the last spark of the last rocket it could launch has died.
+    private static let length = FinaleBeat.fireworksEnd + FireworkSky.flight + FireworkSky.longestLife
+
     var body: some View {
         let isLive = policy.allowsParticles && !policy.holdsStill && !isOver
         TimelineView(.animation(minimumInterval: policy.effectsInterval, paused: !isLive)) { timeline in
-            let elapsed = timeline.date.timeIntervalSince(start)
+            // Once over, the empty sky after the last spark: the paused timeline may still hold the
+            // date of its last tick, and a dropped frame would leave that tick's sparks hanging.
+            let elapsed = isOver ? Self.length : timeline.date.timeIntervalSince(start)
             let frame = FireworkSky.Frame(
                 elapsed: elapsed,
                 rockets: rockets,
@@ -88,15 +93,16 @@ struct FireworksView: View {
             }
         }
         .task {
-            try? await Task.sleep(for: .seconds(FinaleBeat.fireworksEnd + FireworkSky.flight + FireworkSky.longestLife))
+            try? await Task.sleep(for: .seconds(Self.length))
             isOver = true
         }
     }
 
-    /// Pops for the bursts that have happened since the last frame.
+    /// Pops for the bursts that have happened since the last frame. None once the sky is over: a
+    /// burst that went unheard while no frame was drawn is long past.
     private func heard(_ frame: FireworkSky.Frame) {
         let pans = frame.burstPans()
-        guard pans.count > burstsHeard else { return }
+        guard !isOver, pans.count > burstsHeard else { return }
         for pan in pans.dropFirst(burstsHeard) {
             onBurst?(pan)
         }

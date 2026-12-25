@@ -2,8 +2,10 @@ import SwiftUI
 
 /// The clock for a one-shot effect: a burst, confetti, a stamp, a counter. It starts on first
 /// appearance, hands `content` the seconds elapsed (clamped to `duration`) and stops ticking once the
-/// effect is over, so a finished effect costs nothing. In the still tier it hands `content` the end
-/// state (`duration`) at once and never ticks.
+/// effect is over, so a finished effect costs nothing. Once over it hands `content` the end state
+/// (`duration`) rather than the time of its last tick, so a counter rests on its number even if the
+/// frames before the end were dropped. In the still tier it hands over the end state at once and
+/// never ticks.
 ///
 /// `frameInterval` is the slowest the clock may tick; `nil` means every frame, capped at 60 a second
 /// (ProMotion displays never run effects at 120). The reduced tier caps it at 30.
@@ -28,7 +30,8 @@ struct OneShotClock<Content: View>: View {
         let interval = Clocks.interval(frameInterval, for: policy)
         let isLive = !isDone && !isStill
         TimelineView(.animation(minimumInterval: interval, paused: !isLive)) { timeline in
-            content(isStill ? duration : min(duration, max(0, timeline.date.timeIntervalSince(start))))
+            // At rest the end state, not wherever the paused timeline's last tick happened to fall.
+            content(isLive ? min(duration, max(0, timeline.date.timeIntervalSince(start))) : duration)
         }
         .motionBudgeted(isLive: isLive)
         .task {
@@ -125,9 +128,11 @@ struct OneShot<Trigger: Equatable, Content: View>: View {
         }
     }
 
-    /// 0…1 through the run; 1 at rest, in the still tier and with frozen clocks.
+    /// 0…1 through the run; 1 at rest, in the still tier and with frozen clocks. A finished run is
+    /// at rest whatever `date` says: the paused timeline may still hold the date of its last tick,
+    /// which a dropped frame leaves short of the end.
     private func progress(at date: Date) -> Double {
-        guard let start, !policy.holdsStill else { return 1 }
+        guard let start, !isDone, !policy.holdsStill else { return 1 }
         let length = policy.duration(duration)
         guard length > 0 else { return 1 }
         return min(1, max(0, date.timeIntervalSince(start) / length))
