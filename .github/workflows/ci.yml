@@ -117,35 +117,46 @@ jobs:
           print(f"Simulator: {best[2]} (iOS {best[0][0]}.{best[0][1]})", file=sys.stderr)
           ')"
           echo "udid=$UDID" >> "$GITHUB_OUTPUT"
-      # A video of the simulator for the whole test run, so the animations the screenshot test
-      # plays (its filmstrips, each introduced by a magenta title card) can be watched frame by
-      # frame from the artifact. Snapshots from inside the test are too slow to catch motion.
+          # Booted now, so that it has the whole build to settle in before the tests are recorded.
+          xcrun simctl boot "$UDID" 2> /dev/null || true
+      - name: Build
+        run: |
+          set -o pipefail
+          xcodebuild build-for-testing \
+            -project iOSApp/Battleships.xcodeproj \
+            -scheme Battleships \
+            -destination "id=${{ steps.simulator.outputs.udid }}" \
+            CODE_SIGNING_ALLOWED=NO \
+            -quiet
+      # A video of the simulator while the tests run, so the animations the screenshot test plays
+      # (its filmstrips, each between a magenta title card and a green end card) can be watched
+      # frame by frame from the artifact. Snapshots from inside the test are too slow to catch
+      # motion. The recorder starts once the build is over: the video is then the tests and little
+      # else, and all of it is searched for the cards.
       - name: Start recording the simulator
         id: recording
         run: |
           udid="${{ steps.simulator.outputs.udid }}"
-          xcrun simctl boot "$udid" 2> /dev/null || true
           xcrun simctl bootstatus "$udid" -b > /dev/null
           mkdir -p build
           xcrun simctl io "$udid" recordVideo --codec h264 --force build/motion.mp4 > build/recording.log 2>&1 &
           echo "pid=$!" >> "$GITHUB_OUTPUT"
           sleep 3
-          # When the recording began (Unix time), to line the video up with the test's timeline.
+          # When the recorder was started (Unix time).
           date +%s > build/recording-start.txt
-      - name: Build and test
+      - name: Test
         env:
           # Lets the screenshot test render the main screens (see BattleshipsTests/ScreenshotTests.swift).
           TEST_RUNNER_SCREENSHOT_DIR: ${{ github.workspace }}/build/screenshots
         run: |
           set -o pipefail
           # Tests run on the recorded simulator itself rather than a clone of it.
-          xcodebuild test \
+          xcodebuild test-without-building \
             -project iOSApp/Battleships.xcodeproj \
             -scheme Battleships \
             -destination "id=${{ steps.simulator.outputs.udid }}" \
             -resultBundlePath build/Battleships.xcresult \
             -parallel-testing-enabled NO \
-            CODE_SIGNING_ALLOWED=NO \
             -quiet
       - name: Stop recording
         if: always()
@@ -158,7 +169,9 @@ jobs:
               sleep 1
             done
           fi
-          ls -la build/motion.mp4 2> /dev/null || cat build/recording.log || true
+          ls -la build/motion.mp4 2> /dev/null || true
+          # What the recorder itself had to say.
+          cat build/recording.log 2> /dev/null || true
           # Crash reports from the simulator's own processes (its display server, SpringBoard) and
           # the app, in case the display dropped the app during the tests.
           mkdir -p build/crashes
@@ -183,10 +196,11 @@ jobs:
           name: screenshots
           path: build/screenshots
           if-no-files-found: ignore
-      # One contact sheet per filmstrip, cut from the recording by its title cards and labelled with
-      # each frame's time from the strip's action, plus the screenshots at a size to leaf through.
-      # The step's own output lists every strip with the main-thread stalls its timeline recorded.
-      # It never fails the job: the tests have already said whether the app works.
+      # One contact sheet per filmstrip, cut from the recording by the numbers on its cards and
+      # labelled with each frame's time from the strip's action, plus the screenshots at a size to
+      # leaf through. The step's own output lists every strip with the main-thread stalls its
+      # timeline recorded, and where the recording skipped. It never fails the job: the tests have
+      # already said whether the app works.
       - name: Cut the recording into review sheets
         if: always()
         continue-on-error: true

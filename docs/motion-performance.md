@@ -102,27 +102,34 @@ wait, and a thermal state never above fair in a twenty-minute session. Record th
 
 ## Verifying motion in CI
 
-The iOS job records the simulator while the tests run and uploads `motion-video` beside the
-`screenshots` artifact. The filmstrip tests play each sequence between a magenta title card and a
-green end card, so the video can be cut into strips per sequence. The tests snapshot nothing while a
-sequence plays: a snapshot of the window takes the main thread for up to a second on the simulator,
-which would stall the very motion being recorded. Instead `filmstrips/timeline.txt` in the
-`screenshots` artifact gives, for every strip, the Unix time of its title card, its action and its
-end, and every stall of the main thread a watchdog saw while it played, relative to the action:
+The iOS job builds the app, then records the simulator while the tests run and uploads
+`motion-video` beside the `screenshots` artifact. The filmstrip tests play each sequence between a
+magenta title card and a green end card, so the video can be cut into strips per sequence. The
+tests snapshot nothing while a sequence plays: a snapshot of the window takes the main thread for
+up to a second on the simulator, which would stall the very motion being recorded. Instead
+`filmstrips/timeline.txt` in the `screenshots` artifact gives, for every strip, the Unix time of
+its title card, its action, its end and its end card, and every stall of the main thread a
+watchdog saw while it played, relative to the action:
 
 ```
-battle-hit 2.6s card=1793291060.82 start=1793291061.53 state=0 scenes=1
+battle-hit 2.6s card=1793291060.82 start=1793291061.53 state=0 scenes=1 code=19
   battle-hit action=1793291063.78 end=1793291066.39 state=0 stalls=+0.02s:0.14s
+  battle-hit endcard=1793291066.71
 ```
 
-The video's clock runs with the wall clock, but it does not start where
-`build/recording-start.txt` says: that file is written three seconds after the recorder is
-launched, and the recorder writes its first frame only when the simulator's screen next changes,
-which has been most of a minute later. So the file is a lower bound, and the title cards are what
-line a strip's frames up with its timeline (to within a frame). A stall over 100 ms while a shot
-lands is worth a look; a stall during a strip's first frames is the screen being built. One still of
-each strip's final frame is saved as `filmstrips/<strip>/final.jpg`. The acceptance criteria for
-each sequence are in the design spec.
+The video does not keep time with the clock, so nothing in it can be found by when it happened.
+Twice the recording has left out more than a minute in one piece: strips three to thirteen of one
+run, and the app's launch with the first four strips of the next. Both times everything after the
+gap sat that much earlier in the video than what came before it, and the video ran on after the
+last strip for a minute or more longer than the job did. So each strip's two cards carry its
+number (`code=` above), drawn as a row of black and white cells that a script reads back
+(`FilmstripCode` in the tests), and a strip is placed by its own cards alone. Each card's time is
+taken once the card has been handed to the display, since a card has come up more than 0.4 s
+after it was asked for.
+
+A stall over 100 ms while a shot lands is worth a look; a stall during a strip's first frames is
+the screen being built. One still of each strip's final frame is saved as
+`filmstrips/<strip>/final.jpg`. The acceptance criteria for each sequence are in the design spec.
 
 A stall of a second or more is a hang, and the watchdog says what it can about it on lines of
 its own under the strip's:
@@ -166,23 +173,32 @@ uploads the result as the `review-sheets` artifact.
 
 - `strips/<strip>.jpg`: the whole strip on one contact sheet, each frame labelled with its time
   from the strip's action. A label is red where the timeline recorded a main-thread stall, so a
-  frozen frame can be told from a slow animation.
+  frozen frame can be told from a slow animation. It ends in `=` where the recorder wrote no new
+  frame since the cell before: nothing on the screen changed in that time, or the recording did
+  not catch it.
 - `strips/<strip>-detail.jpg`: every frame (30 a second) of the first 1.1 s after the action,
   for the beats that are over in a few frames: a shell's flight, a hit-stop, a stamp.
 - `screens/` and `screens.jpg`: the screenshots at half size, and all of them on one sheet.
 - `timeline.txt`: the timeline as the tests wrote it.
 
-The script finds the title cards in the video and takes the start time that puts the most of them
-on the timeline's (it looks for them from where they would be had the recorder started up to two
-and a half minutes late, and through the whole video if they are not there). Each strip is then
-lined up on its own card, so a late or dropped frame elsewhere in the recording doesn't shift it; a
-strip whose title card the recorder missed is lined up on the others and says so in its caption.
-The recorder has also missed whole stretches (once the first thirteen strips of a run, a minute
-and a half without a frame), and then the video holds something else where a strip should be. A
-strip with neither its title card nor its end card where the timeline puts them is titled NOT IN
-THE RECORDING in red, and the step's output names every such strip. That output, in the job log,
-also says when the video began and lists every strip with its stalls, which is the quickest place
-to look after a run.
+The script finds every card in the video, reads its number, and lines each strip up on its own
+title card. The end card then says whether the video holds as much time between the two as the
+clock did, and the sheet's title says so in red when it does not:
+
+- `THE RECORDING SKIPS 0.8 s`: the cards are that much closer together in the video. What follows
+  the skip happened later than its label says, and a jump in the animation there is the
+  recording's.
+- `THE RECORDING STANDS STILL FOR 1.0 s`: they are further apart, over a stretch with no frames.
+- `BEGINS LATE` or `BREAKS OFF IN THE RECORDING`: only the end card, or only the title card, is
+  there. Part of the sheet is of something else.
+- `NOT IN THE RECORDING`: neither card is there. The sheet says so and shows no frames.
+
+A title card that is short in the video (it came up late, or the recording skipped inside it) and
+an end card that came up late are told from those and only mentioned. The step's output, in the
+job log, lists every strip with its stalls and how it was found, every place where the recording
+skipped between two strips, and every second or more the recorder went without writing a frame:
+the quickest place to look after a run. A timeline from before the cards were numbered is lined up
+the old way, by the start time that puts the most title cards on the timeline's.
 
 To cut a recording yourself, download `motion-video` and `screenshots`, then:
 

@@ -2,13 +2,19 @@
 """Cuts CI's recording of the simulator into one contact sheet per filmstrip.
 
 The filmstrip tests (iOSApp/BattleshipsTests/*Filmstrips.swift) play each moment between a magenta
-title card and a green end card and write `filmstrips/timeline.txt`: when each card went up, when
-the action ran and when the strip ended (Unix time), and every stall of the main thread meanwhile.
-This script finds the title cards in the video, lines each strip up on its own card, and lays the
-strip's frames out on a sheet with their times relative to the action, so a sequence can be read at
-a glance instead of scrubbing a video. The recorder has been seen to miss a minute and a half of
-strips outright; a strip with neither of its cards in the video is marked NOT IN THE RECORDING
-rather than shown as whatever the video holds at that time:
+title card and a green end card, which both carry the strip's number as a row of black and white
+cells, and write `filmstrips/timeline.txt`: when each card went up, when the action ran and when
+the strip ended (Unix time), and every stall of the main thread meanwhile. This script finds the
+cards in the video, reads their numbers, lines each strip up on its own title card and lays its
+frames out on a sheet with their times relative to the action, so a sequence can be read at a
+glance instead of scrubbing a video.
+
+The recording does not keep time with the clock: it has left out more than a minute at a stretch,
+with everything after that as much earlier in the video. So a strip is placed by its own two cards
+and nothing else, and its sheet says what they show. Cards closer together in the video than they
+were on the clock, or further apart: THE RECORDING SKIPS, or STANDS STILL, inside the strip. One
+card only: the strip BEGINS LATE or BREAKS OFF IN THE RECORDING. Neither: it is NOT IN THE RECORDING,
+and its sheet says so and shows no frames.
 
     review/strips/<name>.jpg          the whole strip, up to --frames frames
     review/strips/<name>-detail.jpg   every frame of the first --detail-seconds after the action
@@ -34,6 +40,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+import bisect
 import math
 import re
 import shutil
@@ -50,16 +57,17 @@ except ImportError:  # the two log modes work without Pillow
 
 # The rate the video is sampled at. Every strip is cut from these frames.
 RATE = 30
-# `recording-start.txt` only bounds where the video begins. The recorder is launched, three seconds
-# pass and the (whole-second) time is written down, so the video cannot begin more than a few
-# seconds before that time. But the recorder writes its first frame only when the simulator's
-# screen next changes, which CI has shown to be most of a minute later. So the video is searched
-# for title cards from where they would be had it begun `LATE_START` seconds late, and from its
-# very beginning if they are not found there.
+# A strip's two cards are as far apart in the video as they were on the clock, give or take the
+# time a card takes to reach the screen. Closer together or further apart than this many seconds,
+# and the recording skipped or stood still between them.
+CARD_TOLERANCE = 0.25
+# Where a card's row of cells is, as fractions of its height (`FilmstripCode` in the tests), and how
+# many cells: a white one, seven for the number, one for parity, a black one.
+CODE_TOP, CODE_BOTTOM, CODE_CELLS = 0.36, 0.42, 10
+# For timelines from before the cards were numbered: the video cannot begin more than a few
+# seconds before the recorder was started, and a strip's end card goes up once its last frame has
+# been saved as a still, which takes CI's simulator up to a second.
 EARLY_START = 5.0
-LATE_START = 150.0
-# A strip's end card goes up once its last frame has been saved as a still, which takes CI's
-# simulator up to a second: it is looked for from a little before the strip's end to this long after.
 END_CARD_EARLY = 0.5
 END_CARD_LATE = 2.5
 
@@ -72,6 +80,8 @@ class Strip:
     start: float | None = None     # the view went up
     action: float | None = None    # the strip's action ran
     end: float | None = None       # the strip ended
+    end_card: float | None = None  # the end card went up
+    number: int | None = None      # the number on its two cards
     stalls: list[tuple[float, float]] = field(default_factory=list)  # (start relative to the action, length)
     notes: str = ""
 
@@ -92,21 +102,27 @@ def parse_timeline(text: str) -> tuple[list[Strip], list[str]]:
         words = line.split()
         name = words[0]
         if line.startswith(" ") and name in strips:
-            # "  <name> action=… end=… state=… stalls=…": the strip's second line.
+            # "  <name> action=… end=… state=… stalls=…" once the strip has played, and
+            # "  <name> endcard=…" once its end card is up.
             strip = strips[name]
-            strip.action = _number(fields.get("action"))
-            strip.end = _number(fields.get("end"))
-            strip.stalls = _stalls(fields.get("stalls", "none"))
-            if fields.get("state", "0") != "0":
-                strip.notes = f"app state {fields['state']} at the end"
+            if "action" in fields:
+                strip.action = _number(fields.get("action"))
+                strip.end = _number(fields.get("end"))
+                strip.stalls = _stalls(fields.get("stalls", "none"))
+                if fields.get("state", "0") != "0":
+                    strip.notes = f"app state {fields['state']} at the end"
+            if "endcard" in fields:
+                strip.end_card = _number(fields.get("endcard"))
         elif len(words) > 1 and re.fullmatch(r"[\d.]+s", words[1]) and "start" in fields:
-            # "<name> <seconds>s card=… start=… state=… scenes=…": the strip's first line.
+            # "<name> <seconds>s card=… start=… state=… scenes=… code=…": the strip's first line.
             strip = Strip(name=name, seconds=float(words[1][:-1]))
             strip.start = _number(fields.get("start"))
             strip.card = _number(fields.get("card"))
             if strip.card is None and strip.start is not None:
                 # Timelines from before the card's own time was noted: it went up 0.7 s earlier.
                 strip.card = strip.start - 0.7
+            code = _number(fields.get("code"))
+            strip.number = int(code) if code else None
             strips[name] = strip
             order.append(strip)
         else:
@@ -178,17 +194,12 @@ def video_size(ffmpeg: str, video: Path) -> tuple[int, int] | None:
     return None
 
 
-def extract_frames(
-    ffmpeg: str, video: Path, begin: float, length: float | None, width: int, height: int, folder: Path
-) -> int:
-    """Writes `length` seconds of the video from `begin` (all of it when `length` is nil) as `RATE`
-    JPEGs a second, `width` by `height`; returns how many."""
-    command = [ffmpeg, "-hide_banner", "-loglevel", "error", "-nostdin", "-ss", f"{max(0.0, begin):.3f}"]
-    if length is not None:
-        command += ["-t", f"{max(1.0, length):.3f}"]
-    command += [
-        "-i", str(video),
-        "-vf", f"fps={RATE},scale={width}:{height}:flags=area",
+def extract_frames(ffmpeg: str, video: Path, width: int, height: int, folder: Path) -> int:
+    """Writes the whole video as `RATE` JPEGs a second, `width` by `height`, the first of them what
+    the video shows at its time zero; returns how many."""
+    command = [
+        ffmpeg, "-hide_banner", "-loglevel", "error", "-nostdin", "-i", str(video),
+        "-vf", f"fps={RATE}:start_time=0,scale={width}:{height}:flags=area",
         "-q:v", "3", str(folder / "%06d.jpg"),
     ]
     result = subprocess.run(command, capture_output=True, text=True)
@@ -197,8 +208,33 @@ def extract_frames(
     return len(list(folder.glob("*.jpg")))
 
 
+def frame_times(ffmpeg: str, video: Path) -> list[float]:
+    """When each frame the recorder wrote goes up (seconds into the video), in order. Read from the
+    file's own index, nothing decoded: the frames cut for the sheets are these, held or passed over
+    to make `RATE` a second, so this is what says which cells of a sheet show nothing new."""
+    command = [
+        ffmpeg, "-hide_banner", "-loglevel", "error", "-nostdin", "-i", str(video),
+        "-map", "0:v:0", "-c", "copy", "-f", "framecrc", "-",
+    ]
+    result = subprocess.run(command, capture_output=True, text=True)
+    base: float | None = None
+    times: list[float] = []
+    for line in result.stdout.splitlines():
+        if line.startswith("#tb 0:"):
+            match = re.search(r"(\d+)/(\d+)", line)
+            if match and int(match.group(2)):
+                base = int(match.group(1)) / int(match.group(2))
+        elif line and not line.startswith("#") and base is not None:
+            # "stream, dts, pts, duration, size, checksum"
+            columns = [column.strip() for column in line.split(",")]
+            if len(columns) > 2 and re.fullmatch(r"-?\d+", columns[2]):
+                times.append(int(columns[2]) * base)
+    return sorted(times)
+
+
 def _is_card(image: Image.Image, is_colour) -> bool:
-    """Whether a frame is a card: two bands clear of its title are both the card's colour."""
+    """Whether a frame is a card: two bands clear of its title and its row of cells are both the
+    card's colour."""
     width, height = image.size
     for top, bottom in ((0.12, 0.30), (0.70, 0.88)):
         band = image.crop((int(width * 0.2), int(height * top), int(width * 0.8), int(height * bottom)))
@@ -218,40 +254,208 @@ def is_end_card(image: Image.Image) -> bool:
     return _is_card(image, lambda red, green, blue: green > 170 and red < 100 and blue < 100)
 
 
-def card_onsets(folder: Path, count: int) -> tuple[list[int], list[int]]:
-    """The frames (0-based) on which a title card appears after at least five frames without one,
-    and the same for end cards."""
-    titles: list[int] = []
-    ends: list[int] = []
-    clear_of_title = clear_of_end = 5
+def read_number(image: Image.Image) -> int | None:
+    """The number in a card's row of cells, or nil when the frame has no row that reads cleanly:
+    the end cells must be white and black, every cell between clearly one or the other, and the
+    white ones among those an odd number. The row is looked for a little above and below where the
+    tests draw it, by its end cells, and read through its middle."""
+    width, height = image.size
+
+    def column(cell: int, top: int, bottom: int) -> list[float]:
+        """The brightness of the middle of a cell, row by row."""
+        left, right = round(width * (cell + 0.3) / CODE_CELLS), round(width * (cell + 0.7) / CODE_CELLS)
+        if right <= left or bottom <= top:
+            return []
+        strip = image.crop((left, top, right, bottom)).resize((1, bottom - top), Image.BOX)
+        return [sum(strip.getpixel((0, y))[:3]) / 3 for y in range(bottom - top)]
+
+    span = CODE_BOTTOM - CODE_TOP
+    search_top, search_bottom = round(height * (CODE_TOP - span)), round(height * (CODE_BOTTOM + span))
+    whites, blacks = column(0, search_top, search_bottom), column(CODE_CELLS - 1, search_top, search_bottom)
+    best: tuple[int, int] | None = None
+    run_start: int | None = None
+    for y, (white, black) in enumerate(list(zip(whites, blacks)) + [(0.0, 0.0)]):
+        if white - black >= 120:
+            run_start = y if run_start is None else run_start
+        elif run_start is not None:
+            if best is None or y - run_start > best[1] - best[0]:
+                best = (run_start, y)
+            run_start = None
+    if best is None or best[1] - best[0] < max(3, height * span / 3):
+        return None
+    quarter = (best[1] - best[0]) // 4
+    top, bottom = search_top + best[0] + quarter, search_top + best[1] - quarter
+    levels = []
+    for cell in range(CODE_CELLS):
+        rows = column(cell, top, bottom)
+        if not rows:
+            return None
+        levels.append(sum(rows) / len(rows))
+    white, black = levels[0], levels[-1]
+    if white - black < 120:
+        return None
+    bits = []
+    for level in levels[1:-1]:
+        if level >= white - (white - black) * 0.3:
+            bits.append(1)
+        elif level <= black + (white - black) * 0.3:
+            bits.append(0)
+        else:
+            return None
+    if sum(bits) % 2 == 0:
+        return None
+    number = int("".join(str(bit) for bit in bits[:-1]), 2)
+    return number or None
+
+
+@dataclass
+class Card:
+    """A title or end card as the video shows it: a run of frames."""
+    is_title: bool
+    first: int                 # the frame (0-based) it first shows on
+    last: int
+    number: int | None = None  # read from its row of cells
+
+
+def find_cards(folder: Path, count: int) -> list[Card]:
+    """The cards in the frames, in order. Frames of one colour belong to one card until two frames
+    pass without it or the number on them changes: the recording can leave out everything between
+    two cards."""
+    cards: list[Card] = []
+    current: Card | None = None
     for index in range(count):
         with Image.open(folder / f"{index + 1:06d}.jpg") as frame:
             frame = frame.convert("RGB")
-            is_title, is_end = is_title_card(frame), is_end_card(frame)
-        if is_title:
-            if clear_of_title >= 5:
-                titles.append(index)
-            clear_of_title = 0
+            is_title = is_title_card(frame)
+            if not is_title and not is_end_card(frame):
+                continue
+            number = read_number(frame)
+        if (
+            current is not None and current.is_title == is_title and index - current.last <= 2
+            and (number is None or current.number is None or number == current.number)
+        ):
+            current.last = index
+            current.number = current.number if current.number is not None else number
         else:
-            clear_of_title += 1
-        if is_end:
-            if clear_of_end >= 5:
-                ends.append(index)
-            clear_of_end = 0
+            current = Card(is_title, index, index, number)
+            cards.append(current)
+    return cards
+
+
+# --- Where each strip is -----------------------------------------------------------------------
+
+
+@dataclass
+class Placement:
+    """Where a strip is in the video, as its cards show it."""
+    offset: float | None = None   # the Unix time of the video's time zero, for this strip; nil when it isn't there
+    how: str = ""                 # how it was found, for the sheet's subtitle
+    verdict: str = ""             # after the sheet's title, in capitals, when its frames are not all the strip's
+    enters: float | None = None   # the offset its first card gives
+    leaves: float | None = None   # the offset its last card gives
+
+
+def place_by_number(strips: list[Strip], cards: list[Card], recorded: list[float]) -> dict[str, Placement]:
+    """Places each strip by the cards that carry its number: the title card says where it begins,
+    and the end card whether the video holds as much time between the two as the clock did.
+    `recorded` is when the recorder wrote each of its frames (`frame_times`)."""
+    titles: dict[int, Card] = {}
+    ends: dict[int, Card] = {}
+    for card in cards:
+        if card.number is not None:
+            (titles if card.is_title else ends).setdefault(card.number, card)
+    placements: dict[str, Placement] = {}
+    for strip in strips:
+        title = titles.get(strip.number) if strip.number is not None else None
+        end = ends.get(strip.number) if strip.number is not None else None
+        by_title = strip.card - title.first / RATE if title is not None and strip.card is not None else None
+        by_end = strip.end_card - end.first / RATE if end is not None and strip.end_card is not None else None
+        if title is not None and end is not None and by_title is not None and by_end is not None:
+            # How much more time passed between the cards on the clock than in the video.
+            apart = by_end - by_title
+            # How much less of the title card the video holds than the time the card was up.
+            short = (strip.start - strip.card) - (title.last - title.first + 1) / RATE if strip.start is not None else 0.0
+            if abs(apart) <= CARD_TOLERANCE:
+                placement = Placement(by_title, f"found by its own cards, which agree to {abs(apart):.2f} s")
+            elif apart > 0 and short > 2 / RATE and abs(apart - short) <= CARD_TOLERANCE:
+                # The time missing between the cards is missing from the title card itself, so
+                # everything after that card is where the end card says.
+                placement = Placement(
+                    by_end,
+                    f"its title card is {short:.1f} s short in the recording (it came up late, or the recording "
+                    "skipped inside it): lined up on its end card",
+                )
+            elif apart > 0:
+                placement = Placement(
+                    by_title,
+                    f"the recording skips {apart:.1f} s inside this strip: lined up on its title card, "
+                    f"so what follows the skip happened {apart:.1f} s later than its label says",
+                    f"THE RECORDING SKIPS {apart:.1f} s",
+                )
+            elif longest_gap(recorded, title.first / RATE, end.first / RATE) >= -apart - CARD_TOLERANCE:
+                placement = Placement(
+                    by_title,
+                    f"the recording stands still for {-apart:.1f} s longer than the clock ran inside this strip: lined up on "
+                    f"its title card, so what follows happened {-apart:.1f} s earlier than its label says",
+                    f"THE RECORDING STANDS STILL FOR {-apart:.1f} s",
+                )
+            else:
+                placement = Placement(by_title, f"found by its title card; its end card came up {-apart:.1f} s late")
+        elif by_title is not None and strip.end_card is None:
+            placement = Placement(by_title, "found by its title card (the timeline has no time for its end card)")
+        elif by_title is not None:
+            placement = Placement(
+                by_title,
+                "found by its title card, but its end card is not in the recording: the recording breaks off "
+                "before that card, and what follows the break is not this strip",
+                "BREAKS OFF IN THE RECORDING",
+            )
+        elif by_end is not None:
+            placement = Placement(
+                by_end,
+                "its title card is not in the recording: lined up on its end card, and what comes before "
+                "the recording picks the strip up is not this strip",
+                "BEGINS LATE IN THE RECORDING",
+            )
         else:
-            clear_of_end += 1
-    return titles, ends
+            placement = Placement(None, "neither of its cards is in the recording", "NOT IN THE RECORDING")
+        if placement.verdict:
+            # Each card for its own side of whatever the recording did between them.
+            placement.enters = by_title if by_title is not None else by_end
+            placement.leaves = by_end if by_end is not None else by_title
+        else:
+            placement.enters = placement.leaves = placement.offset
+        placements[strip.name] = placement
+    # A strip past the last number a card can carry goes by the strip before it, or the one after.
+    for index, strip in enumerate(strips):
+        if strip.number is not None:
+            continue
+        before = next((placements[other.name] for other in reversed(strips[:index]) if placements[other.name].offset is not None and other.number is not None), None)
+        after = next((placements[other.name] for other in strips[index + 1:] if placements[other.name].offset is not None and other.number is not None), None)
+        if before is not None:
+            placements[strip.name] = Placement(before.leaves, "its cards carry no number: lined up on the strip before it")
+        elif after is not None:
+            placements[strip.name] = Placement(after.enters, "its cards carry no number: lined up on the strip after it")
+    return placements
+
+
+def longest_gap(recorded: list[float], begin: float, end: float) -> float:
+    """The longest the recorder went without writing a frame between two times in the video."""
+    first = max(0, bisect.bisect_right(recorded, begin) - 1)
+    last = min(len(recorded), bisect.bisect_left(recorded, end) + 1)
+    inside = recorded[first:last]
+    return max((after - before for before, after in zip(inside, inside[1:])), default=0.0)
 
 
 def align(strips: list[Strip], onsets: list[float], earliest: float | None) -> tuple[float | None, dict[str, float], int]:
-    """Lines the video up with the timeline.
+    """For a timeline without numbered cards: lines the video up with it by when the cards appear.
 
     `onsets` are video times (seconds) at which a title card appears; every strip knows the Unix
-    time its card went up. The video's clock runs with the wall clock, so one offset (the Unix time
-    of the video's first frame, no earlier than `earliest` when that is known) puts every card on
-    its onset: the offset the most cards agree on wins. Returns it, each found card's own offset,
-    and how many cards agreed. Fewer than three agreeing (or than all of them, when there are fewer
-    cards) is no alignment at all.
+    time its card went up. Where the recording kept time, one offset (the Unix time of the video's
+    time zero, no earlier than `earliest` when that is known) puts every card on its onset: the
+    offset the most cards agree on wins. Returns it, each found card's own offset, and how many
+    cards agreed. Fewer than three agreeing (or than all of them, when there are fewer cards) is no
+    alignment at all.
     """
     cards = [(strip.name, strip.card) for strip in strips if strip.card is not None]
     if not cards or not onsets:
@@ -280,6 +484,62 @@ def align(strips: list[Strip], onsets: list[float], earliest: float | None) -> t
     return shared, own, best[0]
 
 
+def place_by_order(strips: list[Strip], cards: list[Card], earliest: float | None) -> dict[str, Placement] | None:
+    """For a timeline without numbered cards: places each strip by the offset most title cards
+    agree on. A strip whose own card is not where that puts it, nor its end card, is taken for
+    missing: the recording skipped it, and holds something else at that time. Nil when the cards
+    agree on nothing."""
+    onsets = [card.first / RATE for card in cards if card.is_title]
+    end_onsets = [card.first / RATE for card in cards if not card.is_title]
+    shared, own, agreeing = align(strips, onsets, earliest)
+    if shared is None:
+        print(
+            f"filmstrip_sheets: found {len(onsets)} title cards, {agreeing} in step with the timeline's "
+            f"{len(strips)}: that is no alignment; no strips cut",
+            file=sys.stderr,
+        )
+        return None
+    print(f"filmstrip_sheets: {agreeing} of the {len(onsets)} title cards are in step with the timeline's {len(strips)} strips")
+    placements: dict[str, Placement] = {}
+    for strip in strips:
+        assert strip.end is not None
+        if strip.name in own:
+            placement = Placement(own[strip.name], "lined up on its own card")
+        elif any(-END_CARD_EARLY <= onset - (strip.end - shared) <= END_CARD_LATE for onset in end_onsets):
+            placement = Placement(shared, "its title card was not found: lined up on the others")
+        else:
+            placement = Placement(
+                None, "neither its title card nor its end card is where the other strips' cards put them", "NOT IN THE RECORDING"
+            )
+        placement.enters = placement.leaves = placement.offset
+        placements[strip.name] = placement
+    return placements
+
+
+def recording_breaks(strips: list[Strip], placements: dict[str, Placement]) -> list[str]:
+    """Where the recording and the clock part company between one strip and the next it holds."""
+    breaks: list[str] = []
+    previous: Strip | None = None
+    absent = 0
+    for strip in strips:
+        placement = placements[strip.name]
+        if placement.offset is None or placement.enters is None:
+            absent += 1
+            continue
+        if previous is not None:
+            left = placements[previous.name].leaves
+            if left is not None and abs(placement.enters - left) > CARD_TOLERANCE:
+                jump = placement.enters - left
+                between = f", where {absent} {'strip is' if absent == 1 else 'strips are'} missing" if absent else ""
+                breaks.append(
+                    f"the recording {'skips' if jump > 0 else 'stands still for'} {abs(jump):.1f} s "
+                    f"between {previous.name} and {strip.name}{between}"
+                )
+        previous = strip
+        absent = 0
+    return breaks
+
+
 # --- The sheets --------------------------------------------------------------------------------
 
 
@@ -306,21 +566,21 @@ def compose_sheet(
     alarming: bool = False,
 ) -> None:
     """Lays `cells` (image, label, whether to flag it) out in rows under a title and saves a JPEG.
-    An `alarming` sheet has its title in the flag's colour: its frames are not to be trusted."""
-    if not cells:
-        return
-    cell_width = max(image.width for image, _, _ in cells)
-    cell_height = max(image.height for image, _, _ in cells)
+    An `alarming` sheet has its title in the flag's colour: its frames are not all to be trusted.
+    One with no cells is the title and the subtitle alone."""
     label_font = load_font(13)
     title_font = load_font(18)
     gap, label_height, header = 6, 18, 50
-    columns = max(1, min(columns, len(cells)))
-    rows = math.ceil(len(cells) / columns)
-    sheet = Image.new(
-        "RGB",
-        (gap + columns * (cell_width + gap), header + rows * (cell_height + label_height + gap) + gap),
-        PAPER,
-    )
+    if cells:
+        cell_width = max(image.width for image, _, _ in cells)
+        cell_height = max(image.height for image, _, _ in cells)
+        columns = max(1, min(columns, len(cells)))
+        rows = math.ceil(len(cells) / columns)
+        size = (gap + columns * (cell_width + gap), header + rows * (cell_height + label_height + gap) + gap)
+    else:
+        cell_width = cell_height = 0
+        size = (900, header + gap)
+    sheet = Image.new("RGB", size, PAPER)
     draw = ImageDraw.Draw(sheet)
     draw.text((gap, 6), title, font=title_font, fill=ALARM if alarming else INK)
     draw.text((gap, 29), subtitle, font=label_font, fill=DIM)
@@ -346,8 +606,21 @@ def in_stall(strip: Strip, relative: float) -> bool:
     return any(start <= relative < start + length for start, length in strip.stalls)
 
 
+def recorder_note(recorded: list[float], seconds: float) -> str:
+    """What the recorder wrote, for the log: how many frames, and each second or more without one."""
+    if len(recorded) < 2:
+        return "the recorder's own frame times could not be read"
+    gaps = [(before, after - before) for before, after in zip(recorded, recorded[1:]) if after - before >= 1.0]
+    note = f"the recorder wrote {len(recorded)} frames in {seconds:.1f} s"
+    if not gaps:
+        return note + ", never a second apart"
+    listed = ", ".join(f"at {start:.1f} s for {length:.1f} s" for start, length in gaps[:12])
+    more = "" if len(gaps) <= 12 else f" and {len(gaps) - 12} more"
+    return f"{note}; it wrote none for a second or more {len(gaps)} time{'' if len(gaps) == 1 else 's'}: {listed}{more}"
+
+
 def cut_strips(args: argparse.Namespace, strips: list[Strip], output: Path) -> int:
-    """Cuts every complete strip out of the video; returns how many sheets were written."""
+    """Cuts every complete strip out of the video; returns how many sheets of frames were written."""
     video = Path(args.video)
     ffmpeg = find_ffmpeg(args.ffmpeg)
     if ffmpeg is None:
@@ -362,129 +635,121 @@ def cut_strips(args: argparse.Namespace, strips: list[Strip], output: Path) -> i
         print("filmstrip_sheets: the timeline has no finished strips; no strips cut", file=sys.stderr)
         return 0
 
-    recording_start: float | None = None
-    if args.recording_start and Path(args.recording_start).exists():
-        recording_start = _number(Path(args.recording_start).read_text().strip())
-    first_card = min(strip.card for strip in complete if strip.card is not None)
-    last_end = max(strip.end for strip in complete if strip.end is not None)
-    # The video began no earlier than this, and the strips end no later in it than `last_end` does
-    # then. Where they begin depends on how late the recorder wrote its first frame.
-    earliest = recording_start - EARLY_START if recording_start is not None else None
-    begin = max(0.0, first_card - earliest - LATE_START) if earliest is not None else 0.0
-    length = (last_end - earliest + 2) - begin if earliest is not None else None
-
     width = args.frame_width
     height = max(2, round(width * size[1] / size[0] / 2) * 2)
     written = 0
     with tempfile.TemporaryDirectory(prefix="filmstrips-") as scratch:
         folder = Path(scratch)
-        count = extract_frames(ffmpeg, video, begin, length, width, height, folder)
-        titles, ends = card_onsets(folder, count)
-        onsets = [begin + index / RATE for index in titles]
-        shared, own, agreeing = align(complete, onsets, earliest)
-        if shared is None and begin > 0:
-            # The recorder started later still: look from the video's first frame.
-            print(
-                f"filmstrip_sheets: {len(onsets)} title cards from {begin:.1f}s on, {agreeing} in step with the timeline; "
-                "looking from the start of the video"
-            )
-            for stale in folder.glob("*.jpg"):
-                stale.unlink()
-            length = length + begin if length is not None else None
-            begin = 0.0
-            count = extract_frames(ffmpeg, video, begin, length, width, height, folder)
-            titles, ends = card_onsets(folder, count)
-            onsets = [index / RATE for index in titles]
-            shared, own, agreeing = align(complete, onsets, earliest)
+        count = extract_frames(ffmpeg, video, width, height, folder)
         if count == 0:
             print("filmstrip_sheets: ffmpeg wrote no frames; no strips cut", file=sys.stderr)
             return 0
-        if shared is None:
-            print(
-                f"filmstrip_sheets: found {len(onsets)} title cards, {agreeing} in step with the timeline's "
-                f"{len(complete)}: that is no alignment; no strips cut",
-                file=sys.stderr,
-            )
-            return 0
+        cards = find_cards(folder, count)
+        numbered = sum(1 for card in cards if card.number is not None)
         print(
-            f"filmstrip_sheets: {video.name} {size[0]}x{size[1]}, {count} frames from {begin:.1f}s, "
-            f"{len(onsets)} title cards of which {agreeing} are in step with the timeline's {len(complete)}, "
-            f"video began at {shared:.2f} "
-            f"({'recording-start ' + format(shared - recording_start, '+.2f') + 's' if recording_start is not None else 'no recording-start'}), "
-            f"strips from {first_card - shared:.1f}s through {last_end - shared:.1f}s"
+            f"filmstrip_sheets: {video.name} {size[0]}x{size[1]}, {count / RATE:.1f} s: "
+            f"{sum(1 for card in cards if card.is_title)} title cards and {sum(1 for card in cards if not card.is_title)} end cards, "
+            f"{numbered} of them with a number that reads, for the timeline's {len(complete)} strips"
         )
+        recorded = frame_times(ffmpeg, video)
+        print(f"filmstrip_sheets: {recorder_note(recorded, count / RATE)}")
+        if numbered and any(strip.number is not None for strip in complete):
+            placements = place_by_number(complete, cards, recorded)
+        else:
+            recording_start: float | None = None
+            if args.recording_start and Path(args.recording_start).exists():
+                recording_start = _number(Path(args.recording_start).read_text().strip())
+            earliest = recording_start - EARLY_START if recording_start is not None else None
+            by_order = place_by_order(complete, cards, earliest)
+            if by_order is None:
+                return 0
+            placements = by_order
 
-        def frame_at(unix: float, offset: float) -> Image.Image | None:
-            index = round((unix - offset - begin) * RATE)
+        def frame_at(unix: float, offset: float) -> tuple[Image.Image, int] | None:
+            """What the video shows at `unix`, and which of the recorder's frames that is."""
+            seconds = unix - offset
+            index = round(seconds * RATE)
             path = folder / f"{index + 1:06d}.jpg"
             if index < 0 or not path.exists():
                 return None
             with Image.open(path) as frame:
-                return frame.convert("RGB")
+                return frame.convert("RGB"), bisect.bisect_right(recorded, index / RATE + 0.5 / RATE)
 
-        end_onsets = [begin + index / RATE for index in ends]
+        def cells_between(strip: Strip, offset: float, first: float, last: float, step: int) -> list[tuple[Image.Image, str, bool]]:
+            """The video's frames from `first` to `last` (Unix time), every `step` of them, labelled
+            with their time from the action; the label ends in "=" where the recorder wrote no
+            frame since the cell before."""
+            assert strip.action is not None
+            cells: list[tuple[Image.Image, str, bool]] = []
+            shown_before: int | None = None
+            for tick in range(0, int((last - first) * RATE) + 1, step):
+                unix = first + tick / RATE
+                found = frame_at(unix, offset)
+                if found is None:
+                    continue
+                frame, shown = found
+                relative = unix - strip.action
+                held = bool(recorded) and shown == shown_before
+                cells.append((frame, f"{relative:+.2f}{' =' if held else ''}", in_stall(strip, relative)))
+                shown_before = shown
+            return cells
+
         missing: list[str] = []
+        partly: list[str] = []
         for strip in complete:
             assert strip.action is not None and strip.end is not None
-            offset = own.get(strip.name, shared)
-            is_there = True
-            if strip.name in own:
-                lined_up = "lined up on its own card"
-            else:
-                # Without its title card a strip is placed by the others'. If its end card isn't
-                # where that puts it either, the recorder missed the strip and the video holds
-                # something else at that time: the sheet says so rather than pass for the strip.
-                expected = strip.end - shared
-                is_there = any(-END_CARD_EARLY <= onset - expected <= END_CARD_LATE for onset in end_onsets)
-                lined_up = (
-                    "its title card was not found: lined up on the others"
-                    if is_there
-                    else "neither its title card nor its end card is where the timeline puts them: these frames are of something else"
-                )
-                if not is_there:
-                    missing.append(strip.name)
-            title = strip.name if is_there else f"{strip.name}: NOT IN THE RECORDING"
+            placement = placements[strip.name]
+            title = f"{strip.name}: {placement.verdict}" if placement.verdict else strip.name
+            sheet = output / "strips" / f"{strip.name}.jpg"
+            detail_sheet = output / "strips" / f"{strip.name}-detail.jpg"
+            if placement.offset is None:
+                # No frames: whatever the video holds where the clock would put this strip is
+                # something else.
+                missing.append(strip.name)
+                compose_sheet(title, f"{strip.seconds:g} s; {placement.how}", [], args.columns, args.quality, sheet, alarming=True)
+                detail_sheet.unlink(missing_ok=True)
+                print(f"  {strip.name}: {placement.verdict}; {placement.how}")
+                continue
+            if placement.verdict:
+                partly.append(f"{strip.name} ({placement.verdict})")
             # From just before the action (or from the view's first frame) to just after the end.
             first = max(strip.start if strip.start is not None else strip.action, strip.action - args.lead)
             last = strip.end + 0.1
             step = max(2, math.ceil(RATE * (last - first) / args.frames))
-            cells: list[tuple[Image.Image, str, bool]] = []
-            ticks = int((last - first) * RATE)
-            for tick in range(0, ticks + 1, step):
-                unix = first + tick / RATE
-                frame = frame_at(unix, offset)
-                if frame is not None:
-                    relative = unix - strip.action
-                    cells.append((frame, f"{relative:+.2f}", in_stall(strip, relative)))
-            subtitle = f"{strip.seconds:g} s, every {step / RATE * 1000:.0f} ms, times from the action; {stall_note(strip)}; {lined_up}"
+            cells = cells_between(strip, placement.offset, first, last, step)
+            legend = "; = nothing new recorded since the cell before" if any(label.endswith("=") for _, label, _ in cells) else ""
+            subtitle = (
+                f"{strip.seconds:g} s, every {step / RATE * 1000:.0f} ms, times from the action{legend}; "
+                f"{stall_note(strip)}; {placement.how}"
+            )
             if strip.notes:
                 subtitle += f"; {strip.notes}"
-            compose_sheet(
-                title, subtitle, cells, args.columns, args.quality, output / "strips" / f"{strip.name}.jpg",
-                alarming=not is_there,
-            )
-            written += 1 if cells else 0
+            if cells:
+                compose_sheet(title, subtitle, cells, args.columns, args.quality, sheet, alarming=bool(placement.verdict))
+                written += 1
 
-            detail: list[tuple[Image.Image, str, bool]] = []
-            detail_last = min(strip.end, strip.action + args.detail_seconds)
-            ticks = int((detail_last - (strip.action - 0.1)) * RATE)
-            for tick in range(0, ticks + 1):
-                unix = strip.action - 0.1 + tick / RATE
-                frame = frame_at(unix, offset)
-                if frame is not None:
-                    relative = unix - strip.action
-                    detail.append((frame, f"{relative:+.2f}", in_stall(strip, relative)))
-            compose_sheet(
-                f"{title}: the first {args.detail_seconds:g} s, every frame",
-                f"{RATE} frames a second, times from the action; {stall_note(strip)}",
-                detail, args.columns + 2, args.quality, output / "strips" / f"{strip.name}-detail.jpg",
-                alarming=not is_there,
+            detail = cells_between(strip, placement.offset, strip.action - 0.1, min(strip.end, strip.action + args.detail_seconds), 1)
+            legend = "; = nothing new recorded since the cell before" if any(label.endswith("=") for _, label, _ in detail) else ""
+            if detail:
+                compose_sheet(
+                    f"{title}: the first {args.detail_seconds:g} s, every frame",
+                    f"{RATE} frames a second, times from the action{legend}; {stall_note(strip)}",
+                    detail, args.columns + 2, args.quality, detail_sheet,
+                    alarming=bool(placement.verdict),
+                )
+            print(f"  {strip.name}: {len(cells)} frames, {stall_note(strip)}; {placement.how}")
+        for line in recording_breaks(complete, placements):
+            print(f"filmstrip_sheets: {line}", file=sys.stderr)
+        if partly:
+            print(
+                f"filmstrip_sheets: {len(partly)} of {len(complete)} strips {'was' if len(partly) == 1 else 'were'} not recorded "
+                f"as played (the sheet says how): {', '.join(partly)}",
+                file=sys.stderr,
             )
-            print(f"  {strip.name}: {len(cells)} frames, {stall_note(strip)}; {lined_up}")
         if missing:
             print(
-                f"filmstrip_sheets: {len(missing)} of {len(complete)} strips are NOT IN THE RECORDING "
-                f"(their sheets are marked): {', '.join(missing)}",
+                f"filmstrip_sheets: {len(missing)} of {len(complete)} strips {'is' if len(missing) == 1 else 'are'} NOT IN THE "
+                f"RECORDING (the sheet says so): {', '.join(missing)}",
                 file=sys.stderr,
             )
     return written

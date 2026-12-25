@@ -215,15 +215,16 @@ struct ScreenshotTests {
     }
 
     /// Shows `make()`'s view, waits `settle` seconds, runs its action and holds the view for `seconds`
-    /// for CI's recording of the simulator, between a magenta title card and a green end card so the
-    /// strip can be found in the video. Nothing is snapshotted meanwhile: a snapshot of the window
-    /// takes the main thread for up to a second on CI's simulator, which would stall the very motion
-    /// being recorded. A watchdog notes every stall of the main thread instead, and the timeline
-    /// records the title card, the action and the end (Unix time) with the stalls relative to the
-    /// action, so the video is read knowing what the app was doing. Under those it says where the
-    /// main thread was during any stall of a second or more, and what was written to standard error
-    /// meanwhile, by kind (all of it is in `stderr.txt`). One still of the final frame is saved as
-    /// `<name>/final.jpg` once the strip is over.
+    /// for CI's recording of the simulator, between a magenta title card and a green end card that
+    /// both carry the strip's number (`FilmstripCode`), so the strip can be found in the video
+    /// whatever the recording did around it. Nothing is snapshotted meanwhile: a snapshot of the
+    /// window takes the main thread for up to a second on CI's simulator, which would stall the very
+    /// motion being recorded. A watchdog notes every stall of the main thread instead, and the
+    /// timeline records the two cards, the action and the end (Unix time) with the stalls relative
+    /// to the action, so the video is read knowing what the app was doing. Under those it says where
+    /// the main thread was during any stall of a second or more, and what was written to standard
+    /// error meanwhile, by kind (all of it is in `stderr.txt`). One still of the final frame is
+    /// saved as `<name>/final.jpg` once the strip is over.
     /// Workstreams add their own strips as `@Test` methods in `extension ScreenshotTests` files.
     func filmstrip(
         _ name: String,
@@ -246,15 +247,20 @@ struct ScreenshotTests {
         window.overrideUserInterfaceStyle = .dark
         // Above the app's own window, which has been seen on top of a strip in CI's video.
         window.windowLevel = .alert + 1
-        // A title card first, so the strip can be found in CI's video of the simulator.
-        window.rootViewController = UIHostingController(rootView: FilmstripMarker(title: name, color: Color(red: 1, green: 0, blue: 1)))
+        // A title card first, so the strip can be found in CI's video of the simulator: it and the
+        // end card carry the strip's number in this run.
+        Self.stripsPlayed += 1
+        let number = FilmstripCode.numbers.contains(Self.stripsPlayed) ? Self.stripsPlayed : nil
+        window.rootViewController = UIHostingController(rootView: FilmstripMarker(title: name, color: Color(red: 1, green: 0, blue: 1), number: number))
         window.makeKeyAndVisible()
+        Self.handToDisplay(window)
         let card = Date()
         try await Task.sleep(for: .milliseconds(700))
         // Name, length, when its card went up and when the view did (Unix time, to line up with
-        // CI's video), and the app's state then (0 active, 1 inactive, 2 background).
+        // CI's video), the app's state then (0 active, 1 inactive, 2 background) and the number
+        // on its cards.
         let timeline = directory.appendingPathComponent("timeline.txt")
-        let entry = "\(name) \(seconds)s card=\(card.timeIntervalSince1970) start=\(Date().timeIntervalSince1970) state=\(UIApplication.shared.applicationState.rawValue) scenes=\(UIApplication.shared.connectedScenes.count)\n"
+        let entry = "\(name) \(seconds)s card=\(card.timeIntervalSince1970) start=\(Date().timeIntervalSince1970) state=\(UIApplication.shared.applicationState.rawValue) scenes=\(UIApplication.shared.connectedScenes.count)\(number.map { " code=\($0)" } ?? "")\n"
         try ((try? String(contentsOf: timeline, encoding: .utf8)) ?? "").appending(entry).write(to: timeline, atomically: true, encoding: .utf8)
         // While the strip plays, what the frameworks log goes to a file instead of down the pipe to
         // Xcode, which has held the main thread for seconds at a time (`StandardErrorDiversion`).
@@ -294,11 +300,28 @@ struct ScreenshotTests {
         }
         try #require(still.jpegData(compressionQuality: 0.82)).write(to: folder.appendingPathComponent("final.jpg"))
         controller?.viewDidDisappear()
-        // An end card, so the strip's last frame is unambiguous in the video.
-        window.rootViewController = UIHostingController(rootView: FilmstripMarker(title: "end", color: Color(red: 0, green: 1, blue: 0)))
+        // An end card, so the strip's last frame is unambiguous in the video, and when it went up:
+        // a strip whose two cards are further apart in the video than they were on the clock, or
+        // closer, was not recorded whole.
+        window.rootViewController = UIHostingController(rootView: FilmstripMarker(title: "end", color: Color(red: 0, green: 1, blue: 0), number: number))
+        Self.handToDisplay(window)
+        let endCard = Date()
         try await Task.sleep(for: .milliseconds(400))
+        try ((try? String(contentsOf: timeline, encoding: .utf8)) ?? "").appending("  \(name) endcard=\(endCard.timeIntervalSince1970)\n").write(to: timeline, atomically: true, encoding: .utf8)
         window.isHidden = true
         window.rootViewController = nil
+    }
+
+    /// How many strips this process has played. Each strip's cards carry its number.
+    private static var stripsPlayed = 0
+
+    /// Lays `window` out and hands what it shows to the display now rather than at the end of this
+    /// turn of the run loop, so that the time noted next is the earliest the card can be on screen.
+    /// A card has come up more than 0.4 s after the time the timeline gave it; this takes the main
+    /// thread's share out of that delay.
+    private static func handToDisplay(_ window: UIWindow) {
+        window.layoutIfNeeded()
+        CATransaction.flush()
     }
 
     func capture(
@@ -347,10 +370,24 @@ struct ScreenshotTests {
 struct FilmstripMarker: View {
     let title: String
     let color: Color
+    /// The strip's number, drawn as the row of cells a script reads (`FilmstripCode`); nil for none.
+    var number: Int? = nil
 
     var body: some View {
         ZStack {
             color.ignoresSafeArea()
+            if let cells = number.flatMap({ FilmstripCode.cells(for: $0) }) {
+                GeometryReader { proxy in
+                    HStack(spacing: 0) {
+                        ForEach(cells.indices, id: \.self) { index in
+                            Rectangle().fill(cells[index] ? Color.white : Color.black)
+                        }
+                    }
+                    .frame(height: proxy.size.height * CGFloat(FilmstripCode.bottom - FilmstripCode.top))
+                    .offset(y: proxy.size.height * CGFloat(FilmstripCode.top))
+                }
+                .ignoresSafeArea()
+            }
             Text(title)
                 .font(.system(size: 34, weight: .black, design: .monospaced))
                 .foregroundStyle(.white)
