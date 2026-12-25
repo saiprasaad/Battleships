@@ -44,18 +44,24 @@ struct RootView: View {
                         .padding(.trailing, 8)
                 }
             }
+            // Nothing turns under the welcome screen: the lobby's sea, radar and horizon hold
+            // until it is let go.
+            .motionCovered(!app.settings.hasSeenWelcome)
+            // Attached in here, under the sky and the motion policy: a cover reads its environment
+            // from where it is attached, and outside them the welcome screen had daylight and
+            // full motion whatever the hour and the player's settings.
+            .fullScreenCover(isPresented: showsWelcome) {
+                WelcomeView {
+                    app.feedback.play(.navigate)
+                    app.settings.hasSeenWelcome = true
+                }
+                .onAppear { app.setAmbientScene(.welcome) }
+                .onDisappear { app.setAmbientScene(.lobby) }
+            }
         }
         // Every screen and sheet reads how much it may move from here.
         .motionPolicy(settings: app.settings)
         .preferredColorScheme(.dark)
-        .fullScreenCover(isPresented: showsWelcome) {
-            WelcomeView {
-                app.feedback.play(.navigate)
-                app.settings.hasSeenWelcome = true
-            }
-            .onAppear { app.setAmbientScene(.welcome) }
-            .onDisappear { app.setAmbientScene(.lobby) }
-        }
         .onChange(of: selection) {
             tabEntrance.restart()
             app.feedback.play(.navigate)

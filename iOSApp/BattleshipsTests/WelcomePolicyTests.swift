@@ -6,8 +6,9 @@ import UIKit
 @testable import Battleships
 
 /// The welcome screen is a cover over the root, and a cover reads its environment from where it is
-/// attached. Attached outside `motionPolicy(settings:)` it never hears of Reduce Motion, VoiceOver
-/// or the Effects setting, and moves in full whatever the player has asked for.
+/// attached. Attached outside `motionPolicy(settings:)` it never heard of Reduce Motion, VoiceOver
+/// or the Effects setting, and moved in full whatever the player had asked for: with Effects at
+/// Minimal its five clocks went on ticking, and the lobby's five turned underneath it besides.
 extension ScreenshotTests {
     @Test
     func welcomeFollowsTheEffectsSetting() async throws {
@@ -37,6 +38,10 @@ extension ScreenshotTests {
         let full = MotionBudget.shared.liveTimelines
         let fullClocks = MotionBudget.shared.breakdown
         #expect(full > 0, "nothing ticks on the welcome screen in the full tier")
+        // The lobby underneath shares the welcome screen's sea, radar, horizon and halo, so a
+        // clock counted twice is the lobby's, still turning where nobody can see it.
+        let doubled = fullClocks.split(separator: ",").filter { $0.range(of: #":\d+x\d+$"#, options: .regularExpression) != nil }
+        #expect(doubled.isEmpty, "the lobby is turning under the welcome screen: \(fullClocks)")
 
         // With Effects at Minimal nothing does, there or in the lobby underneath.
         app.settings.effectsLevel = .minimal
