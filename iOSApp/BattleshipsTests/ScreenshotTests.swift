@@ -267,7 +267,11 @@ struct ScreenshotTests {
         action()
         try await Task.sleep(for: .seconds(seconds))
         let stalls = watchdog.stop()
-        let after = "  \(name) action=\(actionDate.timeIntervalSince1970) end=\(Date().timeIntervalSince1970) state=\(UIApplication.shared.applicationState.rawValue) stalls=\(MainThreadWatchdog.describe(stalls, from: actionDate))\n"
+        var after = "  \(name) action=\(actionDate.timeIntervalSince1970) end=\(Date().timeIntervalSince1970) state=\(UIApplication.shared.applicationState.rawValue) stalls=\(MainThreadWatchdog.describe(stalls, from: actionDate))\n"
+        // Where the main thread was during any stall of seconds, and whether it stood still alone.
+        for hang in watchdog.hangsSeen {
+            after += MainThreadWatchdog.describe(hang, in: name, from: actionDate)
+        }
         try ((try? String(contentsOf: timeline, encoding: .utf8)) ?? "").appending(after).write(to: timeline, atomically: true, encoding: .utf8)
         // The final frame as a still, at 1x; the video holds that frame while this draws.
         let format = UIGraphicsImageRendererFormat()

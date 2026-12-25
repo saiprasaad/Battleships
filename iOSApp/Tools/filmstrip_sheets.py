@@ -75,7 +75,7 @@ class Strip:
 
 
 def parse_timeline(text: str) -> tuple[list[Strip], list[str]]:
-    """The strips in playing order, and the lines that aren't about a strip (the stage's warm-up)."""
+    """The strips in playing order, and the other lines (the stage's warm-up, a hang's stack)."""
     strips: dict[str, Strip] = {}
     order: list[Strip] = []
     other: list[str] = []
@@ -104,6 +104,18 @@ def parse_timeline(text: str) -> tuple[list[Strip], list[str]]:
             strips[name] = strip
             order.append(strip)
         else:
+            if name == "hang" and len(words) > 1 and words[1] in strips:
+                # "  hang <name> at=… for=… watchdog-gap=… frames=…": a stall of seconds, followed
+                # by the main thread's stack then, one "| frame" a line. The sheet says so; the
+                # lines themselves are printed with the others.
+                length = _number(fields.get("for", "").rstrip("s"))
+                gap = _number(fields.get("gap", "").rstrip("s"))
+                if length is not None:
+                    frozen = gap is not None and gap >= length / 2
+                    what = "the whole process stood still" if frozen else "its stack is in the timeline"
+                    note = f"main thread hung {length:.1f}s ({what})"
+                    strip = strips[words[1]]
+                    strip.notes = f"{strip.notes}; {note}" if strip.notes else note
             other.append(line.strip())
     return order, other
 

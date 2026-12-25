@@ -124,6 +124,22 @@ lands is worth a look; a stall during a strip's first frames is the screen being
 each strip's final frame is saved as `filmstrips/<strip>/final.jpg`. The acceptance criteria for
 each sequence are in the design spec.
 
+A stall of two seconds or more is a hang, and the watchdog says what it can about it on lines of
+its own under the strip's:
+
+```
+  hang <strip> at=<start, from the action> for=<length> watchdog-gap=<seconds> frames=<count>
+    | <the main thread's call stack two seconds into the hang, innermost frame first>
+```
+
+`watchdog-gap` is the longest the watchdog's own thread went between two probes meanwhile. Near
+0.04 s, only the main thread stood still and the stack says where: the first frames are the
+signal handler that took it, the rest is the app (`swift demangle` reads the names). Near the
+hang's length, the whole process stood still (a starved or suspended simulator) and the stack
+means nothing. On CI's simulator, building a battlefield has taken the main thread between half a
+second and two and a half, so the strip in which a match is found gets a stack every run; how long
+the same build takes on a device has not been measured.
+
 ### The review sheets
 
 Nobody has to scrub the video: the job cuts it up with `iOSApp/Tools/filmstrip_sheets.py` and
