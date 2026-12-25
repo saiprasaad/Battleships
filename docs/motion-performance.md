@@ -124,21 +124,40 @@ lands is worth a look; a stall during a strip's first frames is the screen being
 each strip's final frame is saved as `filmstrips/<strip>/final.jpg`. The acceptance criteria for
 each sequence are in the design spec.
 
-A stall of two seconds or more is a hang, and the watchdog says what it can about it on lines of
+A stall of a second or more is a hang, and the watchdog says what it can about it on lines of
 its own under the strip's:
 
 ```
-  hang <strip> at=<start, from the action> for=<length> watchdog-gap=<seconds> frames=<count>
-    | <the main thread's call stack two seconds into the hang, innermost frame first>
+  hang <strip> at=<start, from the action> for=<length> watchdog-gap=<seconds> stacks=<count>
+    stack 1 of 2, 1.01s in, 97 frames
+    | <the main thread's call stack then, innermost frame first: image, function, offset>
+    stack 2 of 2, 2.01s in: the same
 ```
 
-`watchdog-gap` is the longest the watchdog's own thread went between two probes meanwhile. Near
-0.04 s, only the main thread stood still and the stack says where: the first frames are the
-signal handler that took it, the rest is the app (`swift demangle` reads the names). Near the
-hang's length, the whole process stood still (a starved or suspended simulator) and the stack
-means nothing. On CI's simulator, building a battlefield has taken the main thread between half a
-second and two and a half, so the strip in which a match is found gets a stack every run; how long
-the same build takes on a device has not been measured.
+The watchdog asks the main thread for its stack a second into the hang and every second after
+(three at most), and doesn't wait for the answer. A thread blocked where a signal reaches it
+answers at once; one held in the kernel answers as it comes out, still inside the call that held
+it, and the stack's time into the hang says which it was. `watchdog-gap` is the longest the
+watchdog's own thread went between two probes meanwhile. Near 0.04 s, only the main thread stood
+still and the stacks say where. Near the hang's length, the whole process stood still (a starved
+or suspended simulator) and the stacks mean nothing.
+
+The first stack CI gave, two seconds into a hang of three and a half, was inside the write of one
+log line to standard error. Under `xcodebuild test` the system log is mirrored there, and standard
+error is a pipe to Xcode: a write to a full pipe waits for its reader. The line was SwiftUI
+refusing a frame a rounding error below zero (the targeting laser's dash from a cell on the
+board's edge, since fixed). So while a strip plays, the tests send standard error to
+`filmstrips/stderr.txt` instead, where a write never waits, and the timeline lists what was
+written, by kind and count, with numbers blanked:
+
+```
+  log <strip> lines=<count> kinds=<count>
+    x<count> <the line, without its date and process>
+```
+
+A runtime warning of SwiftUI's on that list is a bug whether or not it held anything up. A stall
+of a second or more as a screen is first built is common on CI's simulator, and its stacks say in
+what; none of it has been measured on a device.
 
 ### The review sheets
 

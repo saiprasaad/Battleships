@@ -10,9 +10,11 @@ import Glibc
 /// more late records a stall from when it was sent until it ran. Running through a filmstrip, it
 /// says whether what CI's recording shows is the app's motion or the main thread standing still.
 ///
-/// A stall of `hangThreshold` or more is a hang, and the watchdog also notes where the main thread
-/// was that far into it (`MainThreadStack`) and whether its own thread kept its beat meanwhile, so
-/// a long stall can be told from the whole process standing still.
+/// A stall of `hangThreshold` or more is a hang. That far into one the watchdog asks the main
+/// thread for its call stack (`MainThreadStack`), and again every `sampleSpacing` while it lasts,
+/// without waiting for an answer: a thread held where no signal reaches it answers as it comes out.
+/// It also notes whether its own thread kept its beat meanwhile, so a long stall can be told from
+/// the whole process standing still.
 final class MainThreadWatchdog: @unchecked Sendable {
     struct Stall: Sendable {
         let start: Date
@@ -27,13 +29,21 @@ final class MainThreadWatchdog: @unchecked Sendable {
         /// `period` when only the main thread stood still, near `length` when the process did (a
         /// suspended simulator, a starved machine).
         var watchdogGap: TimeInterval
-        /// The main thread's call stack `hangThreshold` into the hang, innermost frame first; empty
-        /// if it couldn't be taken.
-        let stack: [String]
+        /// The main thread's call stacks during the hang, oldest first; none if it never answered.
+        let stacks: [Sample]
+    }
+
+    /// One call stack of the main thread: when the watchdog had it, and its return addresses,
+    /// innermost frame first.
+    struct Sample: Sendable {
+        let date: Date
+        let frames: [UInt]
     }
 
     let threshold: TimeInterval
     let hangThreshold: TimeInterval
+    /// How long after one stack the next is asked for, while the hang lasts.
+    let sampleSpacing: TimeInterval
     private let lock = NSLock()
     private var isRunning = true
     private var stalls: [Stall] = []
@@ -44,12 +54,18 @@ final class MainThreadWatchdog: @unchecked Sendable {
     private var lastServed = Date()
     /// When the probe served before this one was sent. Probes are served in the order they were sent.
     private var previousSent: Date?
-    /// The stack taken during the stall in progress; nil until one is wanted.
-    private var stack: [String]?
+    /// The stacks taken during the stall in progress.
+    private var samples: [Sample] = []
+    /// Whether a stack has been asked for and not yet had.
+    private var isAsking = false
 
-    init(threshold: TimeInterval = 0.1, period: TimeInterval = 0.04, hangThreshold: TimeInterval = 2) {
+    /// The most stacks kept of one hang.
+    private static let maxSamples = 3
+
+    init(threshold: TimeInterval = 0.1, period: TimeInterval = 0.04, hangThreshold: TimeInterval = 1, sampleSpacing: TimeInterval = 1) {
         self.threshold = threshold
         self.hangThreshold = hangThreshold
+        self.sampleSpacing = sampleSpacing
         MainThreadStack.install()
         let thread = Thread { [weak self] in
             while let self, self.running {
@@ -70,22 +86,24 @@ final class MainThreadWatchdog: @unchecked Sendable {
         lock.withLock { isRunning }
     }
 
-    /// On the watchdog's thread: once the main thread has served nothing for `hangThreshold`, its
-    /// stack is taken, once per stall.
+    /// On the watchdog's thread: takes the stack asked for last time round if the main thread has
+    /// given it, and asks for the next once the main thread has served nothing for long enough.
     private func lookForHang() {
-        let isWanted = lock.withLock {
-            guard stack == nil, Date().timeIntervalSince(lastServed) >= hangThreshold else { return false }
-            stack = []
-            return true
-        }
-        guard isWanted else { return }
-        let frames = MainThreadStack.capture()
         lock.withLock {
-            // Unless the stall ended while the stack was being taken.
-            if stack != nil {
-                stack = frames
-            }
+            let now = Date()
+            collect(at: now)
+            let due = hangThreshold + Double(samples.count) * sampleSpacing
+            guard !isAsking, samples.count < Self.maxSamples, now.timeIntervalSince(lastServed) >= due else { return }
+            isAsking = true
+            MainThreadStack.ask()
         }
+    }
+
+    /// With the lock held: the main thread's answer, if it has given one.
+    private func collect(at date: Date) {
+        guard isAsking, let frames = MainThreadStack.answer() else { return }
+        isAsking = false
+        samples.append(Sample(date: date, frames: frames))
     }
 
     private func serve(sentAt sent: Date) {
@@ -98,15 +116,18 @@ final class MainThreadWatchdog: @unchecked Sendable {
                 hangs[hangs.count - 1].watchdogGap = max(hang.watchdogGap, sent.timeIntervalSince(previousSent))
             }
             previousSent = sent
+            // An answer the main thread could only give as it came back.
+            collect(at: served)
             if latency >= threshold, sent >= coveredUntil {
                 stalls.append(Stall(start: sent, length: latency))
                 coveredUntil = served
                 if latency >= hangThreshold {
-                    hangs.append(Hang(start: sent, length: latency, watchdogGap: 0, stack: stack ?? []))
+                    hangs.append(Hang(start: sent, length: latency, watchdogGap: 0, stacks: samples))
                 }
             }
             lastServed = served
-            stack = nil
+            samples = []
+            isAsking = false
         }
     }
 
@@ -131,21 +152,33 @@ final class MainThreadWatchdog: @unchecked Sendable {
     }
 
     /// A hang as lines for the timeline, under the strip's own two: when it began relative to
-    /// `origin`, how long it lasted, the watchdog's own longest gap, then the main thread's stack,
-    /// one frame a line. Long stacks keep their innermost `Self.innerFrames` frames and their
-    /// outermost `Self.outerFrames`.
+    /// `origin`, how long it lasted and the watchdog's own longest gap, then each stack with how
+    /// far into the hang it is from, one frame a line. A stack no different from the one before is
+    /// only said to be the same; long ones keep their innermost `Self.innerFrames` frames and
+    /// their outermost `Self.outerFrames`.
     static func describe(_ hang: Hang, in strip: String, from origin: Date) -> String {
         let times = String(
             format: "at=%+.2fs for=%.2fs watchdog-gap=%.2fs",
             hang.start.timeIntervalSince(origin), hang.length, hang.watchdogGap
         )
-        var lines = ["  hang \(strip) \(times) frames=\(hang.stack.count)"]
-        var frames = hang.stack
-        if frames.count > innerFrames + outerFrames + 1 {
-            let skipped = frames.count - innerFrames - outerFrames
-            frames = Array(frames.prefix(innerFrames)) + ["… \(skipped) frames …"] + Array(frames.suffix(outerFrames))
+        var lines = ["  hang \(strip) \(times) stacks=\(hang.stacks.count)"]
+        var previous: [UInt]?
+        for (index, sample) in hang.stacks.enumerated() {
+            let into = String(format: "%.2fs", sample.date.timeIntervalSince(hang.start))
+            let title = "    stack \(index + 1) of \(hang.stacks.count), \(into) in"
+            if sample.frames == previous {
+                lines.append("\(title): the same")
+                continue
+            }
+            previous = sample.frames
+            var frames = MainThreadStack.describe(sample.frames)
+            lines.append("\(title), \(frames.count) frames")
+            if frames.count > innerFrames + outerFrames + 1 {
+                let skipped = frames.count - innerFrames - outerFrames
+                frames = Array(frames.prefix(innerFrames)) + ["… \(skipped) frames …"] + Array(frames.suffix(outerFrames))
+            }
+            lines += frames.map { "    | \($0)" }
         }
-        lines += frames.map { "    | \($0)" }
         return lines.map { $0 + "\n" }.joined()
     }
 
@@ -154,8 +187,10 @@ final class MainThreadWatchdog: @unchecked Sendable {
 }
 
 /// The main thread's call stack, taken from another thread: a signal has the main thread write
-/// down its own frames wherever it is, even blocked in the kernel, and then carry on. For the
-/// tests' watchdog only: a diagnosis, not something an app should do.
+/// down its own frames wherever it is and then carry on. Blocked where a signal reaches (a lock, a
+/// message, a write to a full pipe) it answers at once; held in the kernel where none does (a page
+/// being read in) it answers as it comes out, still inside the call that held it. For the tests'
+/// watchdog only: a diagnosis, not something an app should do.
 enum MainThreadStack {
     private static let capacity: Int32 = 128
     /// Buffers the signal handler writes into, allocated once and never freed. Plain memory, not
@@ -181,23 +216,76 @@ enum MainThreadStack {
         }
     }
 
-    /// The main thread's stack now, innermost frame first: the handler's own frames, then where
-    /// the thread was. Empty if `install()` hasn't run or the thread didn't answer within `timeout`.
-    static func capture(timeout: TimeInterval = 0.5) -> [String] {
+    /// Asks the main thread for its stack and returns at once; `answer()` has it once it is given.
+    /// An answer not yet taken is dropped.
+    static func ask() {
         lock.withLock {
-            guard let mainThread else { return [] }
+            guard let mainThread else { return }
             count.pointee = 0
-            guard pthread_kill(mainThread, SIGURG) == 0 else { return [] }
-            let deadline = Date().addingTimeInterval(timeout)
-            while count.pointee == 0, Date() < deadline {
-                usleep(2_000)
-            }
-            let found = count.pointee
-            guard found > 0, let symbols = backtrace_symbols(frames, found) else { return [] }
+            _ = pthread_kill(mainThread, SIGURG)
+        }
+    }
+
+    /// The main thread's answer to the last `ask()`, once: its return addresses, innermost frame
+    /// first (the handler's own, then where the thread was). Nil until it has answered.
+    static func answer() -> [UInt]? {
+        lock.withLock {
+            // The handler writes the count last, so a count means the frames are all there.
+            let found = Int(count.pointee)
+            guard found > 0 else { return nil }
+            count.pointee = 0
+            return (0..<found).map { UInt(bitPattern: frames[$0]) }
+        }
+    }
+
+    /// `frames` as lines to read: the image, then the function with Swift's names spelled out, and
+    /// how far into it. The handler's own frames are left off.
+    static func describe(_ frames: [UInt]) -> [String] {
+        let pointers = frames.map { UnsafeMutableRawPointer(bitPattern: $0) }
+        var lines: [String] = pointers.withUnsafeBufferPointer { buffer in
+            guard let symbols = backtrace_symbols(buffer.baseAddress, Int32(buffer.count)) else { return [] }
             defer { free(symbols) }
-            return (0..<Int(found)).map { index in
+            return (0..<buffer.count).map { index in
                 symbols[index].map { String(cString: $0) } ?? "?"
             }
         }
+        // The signal's trampoline is the last of the handler's frames.
+        if let trampoline = lines.prefix(6).firstIndex(where: { $0.contains("_sigtramp") }) {
+            lines.removeFirst(trampoline + 1)
+        }
+        return lines.map(readable)
+    }
+
+    /// One line of `backtrace_symbols` ("3   SwiftUICore   0x00000001d3fa6b58 $s7SwiftUI… + 400")
+    /// without its number and address and with a Swift name demangled, cut to a line's length.
+    /// A line of any other shape is returned as it is.
+    static func readable(_ line: String) -> String {
+        let words = line.split(separator: " ", omittingEmptySubsequences: true)
+        guard words.count >= 6, words[2].hasPrefix("0x"), words[words.count - 2] == "+" else { return line }
+        let symbol = words[3..<(words.count - 2)].joined(separator: " ")
+        let name = String((demangled(symbol) ?? symbol).prefix(maxNameLength))
+        return "\(words[1]) \(name) + \(words[words.count - 1])"
+    }
+
+    private static let maxNameLength = 220
+
+    /// A mangled Swift symbol as its declaration reads, or nil if it isn't one.
+    static func demangled(_ symbol: String) -> String? {
+        guard symbol.hasPrefix("$s") || symbol.hasPrefix("_$s") || symbol.hasPrefix("$S") || symbol.hasPrefix("_$S") else { return nil }
+        return symbol.withCString { mangled -> String? in
+            guard let name = swiftDemangle(mangled, UInt(strlen(mangled)), nil, nil, 0) else { return nil }
+            defer { free(name) }
+            return String(cString: name)
+        }
     }
 }
+
+/// The Swift runtime's own demangler: a `malloc`ed string for the caller to free, or nil.
+@_silgen_name("swift_demangle")
+private func swiftDemangle(
+    _ mangledName: UnsafePointer<CChar>?,
+    _ mangledNameLength: UInt,
+    _ outputBuffer: UnsafeMutablePointer<CChar>?,
+    _ outputBufferSize: UnsafeMutablePointer<UInt>?,
+    _ flags: UInt32
+) -> UnsafeMutablePointer<CChar>?

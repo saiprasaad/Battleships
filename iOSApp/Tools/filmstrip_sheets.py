@@ -105,15 +105,28 @@ def parse_timeline(text: str) -> tuple[list[Strip], list[str]]:
             order.append(strip)
         else:
             if name == "hang" and len(words) > 1 and words[1] in strips:
-                # "  hang <name> at=… for=… watchdog-gap=… frames=…": a stall of seconds, followed
-                # by the main thread's stack then, one "| frame" a line. The sheet says so; the
-                # lines themselves are printed with the others.
+                # "  hang <name> at=… for=… watchdog-gap=… stacks=…": a stall of a second or more,
+                # followed by the main thread's stacks during it, one "| frame" a line. The sheet
+                # says so; the lines themselves are printed with the others.
                 length = _number(fields.get("for", "").rstrip("s"))
                 gap = _number(fields.get("gap", "").rstrip("s"))
                 if length is not None:
                     frozen = gap is not None and gap >= length / 2
-                    what = "the whole process stood still" if frozen else "its stack is in the timeline"
+                    if frozen:
+                        what = "the whole process stood still"
+                    elif fields.get("stacks") == "0":
+                        what = "it never said where"
+                    else:
+                        what = "its stacks are in the timeline"
                     note = f"main thread hung {length:.1f}s ({what})"
+                    strip = strips[words[1]]
+                    strip.notes = f"{strip.notes}; {note}" if strip.notes else note
+            elif name == "log" and len(words) > 1 and words[1] in strips:
+                # "  log <name> lines=… kinds=…": what went to standard error while the strip
+                # played, followed by one "x<count> <line>" for each kind of line.
+                count = _number(fields.get("lines"))
+                if count:
+                    note = f"{count:.0f} lines logged (in the timeline)"
                     strip = strips[words[1]]
                     strip.notes = f"{strip.notes}; {note}" if strip.notes else note
             other.append(line.strip())

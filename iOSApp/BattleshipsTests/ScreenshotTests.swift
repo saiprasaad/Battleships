@@ -220,8 +220,10 @@ struct ScreenshotTests {
     /// takes the main thread for up to a second on CI's simulator, which would stall the very motion
     /// being recorded. A watchdog notes every stall of the main thread instead, and the timeline
     /// records the title card, the action and the end (Unix time) with the stalls relative to the
-    /// action, so the video is read knowing what the app was doing. One still of the final frame is
-    /// saved as `<name>/final.jpg` once the strip is over.
+    /// action, so the video is read knowing what the app was doing. Under those it says where the
+    /// main thread was during any stall of a second or more, and what was written to standard error
+    /// meanwhile, by kind (all of it is in `stderr.txt`). One still of the final frame is saved as
+    /// `<name>/final.jpg` once the strip is over.
     /// Workstreams add their own strips as `@Test` methods in `extension ScreenshotTests` files.
     func filmstrip(
         _ name: String,
@@ -254,6 +256,10 @@ struct ScreenshotTests {
         let timeline = directory.appendingPathComponent("timeline.txt")
         let entry = "\(name) \(seconds)s card=\(card.timeIntervalSince1970) start=\(Date().timeIntervalSince1970) state=\(UIApplication.shared.applicationState.rawValue) scenes=\(UIApplication.shared.connectedScenes.count)\n"
         try ((try? String(contentsOf: timeline, encoding: .utf8)) ?? "").appending(entry).write(to: timeline, atomically: true, encoding: .utf8)
+        // While the strip plays, what the frameworks log goes to a file instead of down the pipe to
+        // Xcode, which has held the main thread for seconds at a time (`StandardErrorDiversion`).
+        let diversion = StandardErrorDiversion(to: directory.appendingPathComponent("stderr.txt"))
+        defer { diversion?.end() }
         let watchdog = MainThreadWatchdog()
         // The view appears as it does in the app: its own `onAppear` tells the controller.
         window.rootViewController = UIHostingController(rootView: view)
@@ -267,10 +273,16 @@ struct ScreenshotTests {
         action()
         try await Task.sleep(for: .seconds(seconds))
         let stalls = watchdog.stop()
+        let logged = diversion?.end()
         var after = "  \(name) action=\(actionDate.timeIntervalSince1970) end=\(Date().timeIntervalSince1970) state=\(UIApplication.shared.applicationState.rawValue) stalls=\(MainThreadWatchdog.describe(stalls, from: actionDate))\n"
-        // Where the main thread was during any stall of seconds, and whether it stood still alone.
+        // Where the main thread was during any stall of a second or more, and whether it stood
+        // still alone.
         for hang in watchdog.hangsSeen {
             after += MainThreadWatchdog.describe(hang, in: name, from: actionDate)
+        }
+        // What the frameworks complained of meanwhile, by kind.
+        if let logged {
+            after += LogDigest.describe(logged, in: name)
         }
         try ((try? String(contentsOf: timeline, encoding: .utf8)) ?? "").appending(after).write(to: timeline, atomically: true, encoding: .utf8)
         // The final frame as a still, at 1x; the video holds that frame while this draws.
